@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">포고 개체값 도우미</string>
+    <string name="app_subtitle">포켓몬 GO ‘평가하기’ 화면을 읽어 개체값과 육성 추천을 알려드려요.</string>
+
+    <string name="title_status">진행 상태</string>
+    <string name="title_steps">사용 방법</string>
+    <string name="title_tips">알아두세요</string>
+
+    <string name="status_overlay_granted">① 다른 앱 위에 표시 권한: 허용됨 ✅</string>
+    <string name="status_overlay_denied">① 다른 앱 위에 표시 권한: 필요 ❌</string>
+    <string name="status_service_running">② 오버레이 상태: 실행 중 🟢</string>
+    <string name="status_service_stopped">② 오버레이 상태: 중지됨 ⚪</string>
+
+    <string name="step_1">1) ‘다른 앱 위에 표시’ 권한을 허용하세요.</string>
+    <string name="step_2">2) ‘화면 캡처 허용 후 오버레이 시작’을 누르고, 나타나는 화면 캡처 동의 창에서 ‘지금 시작’을 선택하세요.</string>
+    <string name="step_3">3) 포켓몬 GO에서 포켓몬의 ‘평가하기(조사한다)’ 화면을 띄운 뒤, 화면의 플로팅 버튼(IV)을 탭하세요.</string>
+    <string name="step_4">4) 결과 카드가 뜨면 공격 · 방어 · 체력 막대가 자동 인식됩니다. 값이 조금 다르면 카드의 − / + 버튼으로 바로잡으면 추천이 즉시 다시 계산됩니다.</string>
+
+    <string name="btn_grant_overlay">1. 다른 앱 위에 표시 권한 허용</string>
+    <string name="btn_start_overlay">2. 화면 캡처 허용 후 오버레이 시작</string>
+    <string name="btn_stop_overlay">오버레이 중지</string>
+
+    <string name="tip_body">• Android 14 이상에서는 화면 캡처 권한을 매번 새로 허용해야 합니다.\n• 분석은 기기 안에서만 이루어지며 화면 이미지는 어디에도 전송·저장되지 않습니다.\n• IV 버튼을 누르면 잠시 버튼과 결과 카드가 화면 캡처에서 빠지도록 숨겨진 뒤 다시 나타납니다.\n• 포켓몬 목록에 없는 포켓몬은 개체값(IV) 비율만으로 일반 추천을 제공합니다.\n• 이 앱은 Niantic · Scopely · The Pokémon Company와 관련 없는 비공식 도우미 앱입니다. 게임 이용 약관을 지켜 사용하세요.</string>
+
+    <string name="toast_need_overlay_permission">먼저 ‘다른 앱 위에 표시’ 권한을 허용해 주세요.</string>
+    <string name="toast_capture_denied">화면 캡처 권한이 허용되지 않았습니다.</string>
+    <string name="toast_service_started">오버레이를 시작했습니다. 포켓몬 GO의 평가하기 화면에서 IV 버튼을 탭하세요.</string>
+    <string name="toast_service_stopped">오버레이를 중지했습니다.</string>
+
+    <string name="notification_channel_name">오버레이 실행 중</string>
+    <string name="notification_channel_desc">포고 개체값 도우미가 화면을 분석하는 동안 표시되는 알림입니다.</string>
+    <string name="notification_title">포고 개체값 도우미 실행 중</string>
+    <string name="notification_text">포켓몬 GO 평가하기 화면에서 IV 버튼을 탭하세요.</string>
+    <string name="notification_action_stop">중지</string>
+
+    <string name="fab_badge">IV</string>
+    <string name="card_title">IV 분석 결과</string>
+    <string name="card_name_unknown">이름 미인식</string>
+    <string name="card_cp_unknown">CP 미인식</string>
+    <string name="label_attack">공격</string>
+    <string name="label_defense">방어</string>
+    <string name="label_stamina">체력</string>
+    <string name="btn_reanalyze">🔄 다시 분석</string>
+    <string name="btn_close">닫기</string>
+    <string name="btn_close_x">✕</string>
+    <string name="card_capture_failed">화면을 캡처하지 못했어요. 다시 시도해 주세요.</string>
+    <string name="card_bars_low_confidence">막대 인식이 불확실해요. − / + 로 보정해 주세요.</string>
+    <string name="card_bars_ok">막대 자동 인식 완료 · 값이 다르면 − / + 로 보정</string>
+    <string name="card_unknown_meta">목록에 없는 포켓몬이라 개체값 기준으로만 평가했어요.</string>
+    <string name="card_ocr_failed">글자 인식에 실패했어요. 이름과 CP를 직접 확인해 주세요.</string>
+</resources>

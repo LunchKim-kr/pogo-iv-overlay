@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="ic_launcher_background">#1C2030</color>
+    <color name="brand_orange">#F3A530</color>
+    <color name="brand_pink">#E16472</color>
+    <color name="brand_dark">#1C2030</color>
+    <color name="brand_surface">#FFF8EE</color>
+    <color name="bar_orange">#F3A530</color>
+    <color name="bar_pink">#E16472</color>
+</resources>
