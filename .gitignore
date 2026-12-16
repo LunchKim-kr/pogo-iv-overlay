@@ -20,6 +20,8 @@ Thumbs.db
 # Keystores (never commit signing keys)
 *.jks
 *.keystore
+# Exception: fixed shared debug signing key required for CI builds and in-app updates
+!app/pogo-shared.keystore
 
 # Stray directory created when USER_HOME is unresolvable
 \?/

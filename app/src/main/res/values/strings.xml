@@ -89,4 +89,31 @@
     <string name="btn_updating_ranking">순위 데이터 업데이트 중…</string>
     <string name="toast_ranking_updated">순위 데이터를 업데이트했어요</string>
     <string name="toast_ranking_failed">업데이트 실패 — 기존 순위 데이터를 사용해요</string>
+
+    <string name="title_app_update">앱 업데이트</string>
+    <string name="app_version_current">현재 버전: v%1$s</string>
+    <string name="app_version_current_placeholder">현재 버전: v2.1.0</string>
+    <string name="app_update_status_idle">최신 버전인지 자동으로 확인합니다 (1시간에 1회).</string>
+    <string name="app_update_status_checking">업데이트 확인 중…</string>
+    <string name="app_update_status_failed">확인 실패 — 네트워크 연결을 확인해 주세요</string>
+    <string name="app_update_status_latest">최신 버전을 사용 중이에요</string>
+    <string name="app_update_status_available">새 버전 v%1$s 사용 가능</string>
+    <string name="btn_check_update">앱 업데이트 확인</string>
+    <string name="update_dialog_title">새 버전 업데이트</string>
+    <string name="update_dialog_message">현재 버전 v%1$s → 새 버전 v%2$s (코드 %3$d)\n\n%4$s</string>
+    <string name="update_dialog_message_no_notes">현재 버전 v%1$s → 새 버전 v%2$s (코드 %3$d)</string>
+    <string name="update_dialog_later">나중에</string>
+    <string name="update_dialog_now">업데이트</string>
+    <string name="update_download_title">업데이트 다운로드 중</string>
+    <string name="update_download_progress">다운로드 중… %1$d%%</string>
+    <string name="update_download_progress_unknown">다운로드 중…</string>
+    <string name="toast_update_checking">이미 업데이트를 확인하는 중이에요</string>
+    <string name="toast_update_latest">최신 버전을 사용 중이에요</string>
+    <string name="toast_update_check_failed">업데이트 확인에 실패했어요 — 네트워크 연결을 확인해 주세요</string>
+    <string name="toast_update_downloading">이미 업데이트를 다운로드하는 중이에요</string>
+    <string name="toast_update_download_failed">다운로드 실패: %1$s</string>
+    <string name="toast_update_download_invalid">다운로드한 파일이 올바르지 않아요</string>
+    <string name="toast_install_permission_needed">업데이트 설치를 위해 ‘알 수 없는 앱 설치’ 권한을 허용해 주세요</string>
+    <string name="toast_install_settings_failed">설치 권한 설정 화면을 열지 못했어요</string>
+    <string name="toast_install_open_failed">설치 화면을 열지 못했어요: %1$s</string>
 </resources>

@@ -2,6 +2,7 @@ package com.pogoivoverlay
 
 import android.Manifest
 import android.app.Activity
+import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -21,17 +22,21 @@ import android.widget.ArrayAdapter
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.tabs.TabLayout
 import com.pogoivoverlay.databinding.ActivityMainBinding
 import com.pogoivoverlay.databinding.ItemHistoryBinding
+import java.io.File
 import java.util.Locale
 
 class MainActivity : AppCompatActivity() {
@@ -41,6 +46,7 @@ class MainActivity : AppCompatActivity() {
     private var currentEntries: List<HistoryEntry> = emptyList()
     private var sortMode = 0
     private lateinit var historyAdapter: HistoryAdapter
+    private var pendingInstallFile: File? = null
 
     private val screenCaptureLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -73,6 +79,7 @@ class MainActivity : AppCompatActivity() {
         setupHistoryPanel()
         refreshUi()
         refreshRankingStatus()
+        setupUpdateSection()
         // Daily automatic ranking check (only runs when >= 24h since the last attempt/update).
         RankingUpdater.updateIfDue(this, force = false) { outcome ->
             if (!isDestroyed) {
@@ -216,6 +223,203 @@ class MainActivity : AppCompatActivity() {
         refreshRankingStatus()
         if (binding.tabLayout.selectedTabPosition == 1) {
             refreshHistoryList()
+        }
+        // Resume a pending APK install once the user has granted the unknown-sources permission.
+        val pending = pendingInstallFile
+        if (pending != null && packageManager.canRequestPackageInstalls()) {
+            pendingInstallFile = null
+            if (pending.exists()) launchApkInstaller(pending)
+        }
+    }
+
+    // ------------------------------------------------------------ app update
+
+    private fun setupUpdateSection() {
+        binding.tvAppVersion.text =
+            getString(R.string.app_version_current, AppUpdater.installedVersionName(this))
+        binding.tvAppUpdateStatus.text = getString(R.string.app_update_status_idle)
+        binding.btnCheckUpdate.setOnClickListener { checkForAppUpdateManually() }
+        // Automatic startup check, throttled to once per hour by AppUpdater.
+        AppUpdater.checkForUpdate(this, force = false) { outcome ->
+            if (isDestroyed || outcome.skipped) return@checkForUpdate
+            val manifest = outcome.manifest
+            if (outcome.success && outcome.updateAvailable && manifest != null) {
+                binding.tvAppUpdateStatus.text =
+                    getString(R.string.app_update_status_available, manifest.versionName)
+                showUpdateDialog(manifest)
+            }
+        }
+    }
+
+    private fun checkForAppUpdateManually() {
+        if (AppUpdater.isChecking()) {
+            Toast.makeText(this, R.string.toast_update_checking, Toast.LENGTH_SHORT).show()
+            return
+        }
+        binding.btnCheckUpdate.isEnabled = false
+        binding.tvAppUpdateStatus.text = getString(R.string.app_update_status_checking)
+        AppUpdater.checkForUpdate(this, force = true) { outcome ->
+            if (isDestroyed) return@checkForUpdate
+            binding.btnCheckUpdate.isEnabled = true
+            if (outcome.skipped) {
+                binding.tvAppUpdateStatus.text = getString(R.string.app_update_status_idle)
+                return@checkForUpdate
+            }
+            val manifest = outcome.manifest
+            if (!outcome.success) {
+                binding.tvAppUpdateStatus.text = getString(R.string.app_update_status_failed)
+                Toast.makeText(this, R.string.toast_update_check_failed, Toast.LENGTH_SHORT).show()
+            } else if (outcome.updateAvailable && manifest != null) {
+                binding.tvAppUpdateStatus.text =
+                    getString(R.string.app_update_status_available, manifest.versionName)
+                showUpdateDialog(manifest)
+            } else {
+                binding.tvAppUpdateStatus.text = getString(R.string.app_update_status_latest)
+                Toast.makeText(this, R.string.toast_update_latest, Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    private fun showUpdateDialog(manifest: AppUpdater.ManifestInfo) {
+        val current = AppUpdater.installedVersionName(this)
+        val message = if (manifest.notes.isBlank()) {
+            getString(
+                R.string.update_dialog_message_no_notes,
+                current,
+                manifest.versionName,
+                manifest.versionCode
+            )
+        } else {
+            getString(
+                R.string.update_dialog_message,
+                current,
+                manifest.versionName,
+                manifest.versionCode,
+                manifest.notes
+            )
+        }
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.update_dialog_title)
+            .setMessage(message)
+            .setNegativeButton(R.string.update_dialog_later, null)
+            .setPositiveButton(R.string.update_dialog_now) { _, _ -> startUpdateDownload(manifest) }
+            .show()
+    }
+
+    private fun startUpdateDownload(manifest: AppUpdater.ManifestInfo) {
+        if (AppUpdater.isDownloading()) {
+            Toast.makeText(this, R.string.toast_update_downloading, Toast.LENGTH_SHORT).show()
+            return
+        }
+        val density = resources.displayMetrics.density
+        fun dp(v: Int): Int = Math.round(v * density)
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(24), dp(16), dp(24), dp(8))
+        }
+        val tvStatus = TextView(this).apply {
+            text = getString(R.string.update_download_progress_unknown)
+            textSize = 14f
+            setTextColor(0xFF33333D.toInt())
+        }
+        val progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 100
+            isIndeterminate = true
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = dp(12)
+            }
+        }
+        container.addView(tvStatus)
+        container.addView(progress)
+        val dialog: AlertDialog = MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.update_download_title)
+            .setView(container)
+            .setCancelable(false)
+            .show()
+        AppUpdater.downloadUpdate(
+            context = this,
+            manifest = manifest,
+            onProgress = { percent ->
+                if (!isDestroyed) {
+                    if (percent < 0) {
+                        progress.isIndeterminate = true
+                        tvStatus.text = getString(R.string.update_download_progress_unknown)
+                    } else {
+                        progress.isIndeterminate = false
+                        progress.progress = percent
+                        tvStatus.text = getString(R.string.update_download_progress, percent)
+                    }
+                }
+            },
+            callback = { outcome ->
+                try {
+                    dialog.dismiss()
+                } catch (_: Throwable) {
+                }
+                if (!isDestroyed) {
+                    val file = outcome.file
+                    if (outcome.success && file != null && AppUpdater.isAcceptableApk(file)) {
+                        installApk(file)
+                    } else if (!outcome.success) {
+                        Toast.makeText(
+                            this,
+                            getString(R.string.toast_update_download_failed, outcome.message),
+                            Toast.LENGTH_LONG
+                        ).show()
+                    } else {
+                        Toast.makeText(
+                            this,
+                            R.string.toast_update_download_invalid,
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                }
+            }
+        )
+    }
+
+    private fun installApk(file: File) {
+        if (!packageManager.canRequestPackageInstalls()) {
+            pendingInstallFile = file
+            Toast.makeText(this, R.string.toast_install_permission_needed, Toast.LENGTH_LONG).show()
+            try {
+                startActivity(
+                    Intent(
+                        Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                        Uri.parse("package:$packageName")
+                    )
+                )
+            } catch (t: Throwable) {
+                try {
+                    startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES))
+                } catch (_: Throwable) {
+                    Toast.makeText(this, R.string.toast_install_settings_failed, Toast.LENGTH_LONG)
+                        .show()
+                }
+            }
+            return
+        }
+        launchApkInstaller(file)
+    }
+
+    private fun launchApkInstaller(file: File) {
+        try {
+            val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", file)
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, "application/vnd.android.package-archive")
+                clipData = ClipData.newRawUri("apk", uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            startActivity(intent)
+        } catch (t: Throwable) {
+            Toast.makeText(
+                this,
+                getString(R.string.toast_install_open_failed, t.message ?: ""),
+                Toast.LENGTH_LONG
+            ).show()
         }
     }
 

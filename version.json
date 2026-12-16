@@ -1,0 +1,6 @@
+{
+  "versionCode": 3,
+  "versionName": "2.1.0",
+  "apkUrl": "https://github.com/LunchKim-kr/pogo-iv-overlay/releases/download/latest-build/app-debug.apk",
+  "notes": "인앱 자동 업데이트 및 고정 서명 키 적용"
+}

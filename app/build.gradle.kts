@@ -11,15 +11,28 @@ android {
         applicationId = "com.pogoivoverlay"
         minSdk = 26
         targetSdk = 34
-        versionCode = 2
-        versionName = "2.0.0"
+        versionCode = 3
+        versionName = "2.1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+
+    // Fixed signing key so every CI build (and in-app update) shares the same signature.
+    // Without this, GitHub Actions runners would use a fresh ephemeral debug.keystore each run
+    // and Android would reject the downloaded update with a signature mismatch.
+    signingConfigs {
+        create("shared") {
+            storeFile = file("pogo-shared.keystore")
+            storePassword = "pogoshared"
+            keyAlias = "pogoshared"
+            keyPassword = "pogoshared"
+        }
     }
 
     buildTypes {
         debug {
             isMinifyEnabled = false
+            signingConfig = signingConfigs.getByName("shared")
         }
         release {
             isMinifyEnabled = false

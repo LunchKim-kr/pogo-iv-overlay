@@ -2,7 +2,7 @@
 
 포켓몬 GO의 **‘평가하기(포켓몬을 조사한다)’** 화면을 화면 캡처로 읽어,
 개체값(IV: 공격·방어·체력 0~15), 리그별 개체값 순위·PvPoke 메타 순위, 진화 후보와
-육성 추천을 게임 화면 위 플로팅 카드로 보여 주는 Android 앱입니다. (v2.0.0)
+육성 추천을 게임 화면 위 플로팅 카드로 보여 주는 Android 앱입니다. (v2.1.0)
 
 ## 주요 기능
 
@@ -35,6 +35,16 @@
     `filesDir/pvpoke_rankings_cache.json`에 `speciesId·score·rating·rank`만 캐시
   - 오프라인이면 기본 내장 `assets/rankings_default.json` 사용
   - 앱의 **PvPoke 순위 데이터** 카드에서 기준일·상태 확인 및 **순위 데이터 지금 업데이트** 버튼 제공
+- **인앱 자동 업데이트**:
+  - 앱 시작 시 1시간에 1회 `version.json`(main 브랜치)을 확인해 새 `versionCode`가 있으면
+    `새 버전 업데이트` 다이얼로그(`[나중에] [업데이트]`)를 표시
+  - GitHub Release `latest-build`의 `app-debug.apk`를 리디렉션(301/302, 교차 호스트 포함)을 따라
+    `cacheDir/updates/pogo-iv-overlay-update.apk`로 다운로드(진행률 표시, 1,000,000바이트 이상 검증)
+  - Android 8.0+ `알 수 없는 앱 설치` 권한이 없으면 설정 화면으로 안내하고, 권한 허용 후 `onResume`에서 설치 재개
+  - `FileProvider`(`com.pogoivoverlay.fileprovider`)로 시스템 패키지 설치 화면 실행
+  - 앱의 **앱 업데이트** 카드에서 현재 버전(`v2.1.0`) 확인 및 **앱 업데이트 확인** 버튼 제공
+- **고정 서명 키**: `app/pogo-shared.keystore`(RSA 2048, 10000일)를 `debug` 빌드에 사용해
+  GitHub Actions 빌드마다 서명이 바뀌지 않으므로 설치된 앱 위에 업데이트 설치가 가능
 - **내장 메타 DB & 추천 문구**:
   - `✨ 100% / 고개체 보관`
   - `🌟 보관 추천 (레이드 / 마스터리그)`
@@ -95,10 +105,11 @@ export ANDROID_HOME=/path/to/android-sdk
 ```
 pogo-iv-overlay/
 ├─ .github/workflows/build-apk.yml     # GitHub Actions: 테스트 → APK 빌드 → artifact/Release
+├─ version.json                         # 인앱 업데이트 확인용 버전 매니페스트 (versionCode/versionName/apkUrl/notes)
 ├─ settings.gradle.kts · build.gradle.kts · gradle.properties
 ├─ gradle/wrapper/gradle-wrapper.properties (gradle-8.7-bin.zip)
 └─ app/
-   ├─ build.gradle.kts · proguard-rules.pro
+   ├─ build.gradle.kts · proguard-rules.pro · pogo-shared.keystore  # 고정 debug 서명 키 (CI·인앱 업데이트 일관성용)
    └─ src/
       ├─ main/
       │  ├─ AndroidManifest.xml
@@ -113,7 +124,9 @@ pogo-iv-overlay/
       │  │  ├─ PokemonEvaluator.kt      # 도감 로딩/이름 정규화·퍼지 매칭/진화 후보/평가 로직
       │  │  ├─ IvRankCalculator.kt      # CPM 표 + Stat Product IV 순위 계산 (순수 Kotlin)
       │  │  ├─ HistoryRepository.kt     # appraisal_history.json 저장/갱신/삭제
-      │  │  └─ RankingUpdater.kt        # 24시간 자동 PvPoke 랭킹 다운로드/캐시/폴백
+      │  │  ├─ RankingUpdater.kt        # 24시간 자동 PvPoke 랭킹 다운로드/캐시/폴백
+      │  │  └─ AppUpdater.kt            # 인앱 APK 업데이트 확인·다운로드(리디렉션 추적)·설치 권한 처리
+      │  ├─ res/xml/file_paths.xml      # FileProvider 캐시 경로 (updates/)
       │  └─ res/                        # layout, drawable, values, mipmap(adaptive icon)
       └─ test/java/com/pogoivoverlay/   # BarDetector / IvRank / 도감 / 기록 / 랭킹 업데이터 JVM 테스트
 ```
@@ -122,6 +135,7 @@ pogo-iv-overlay/
 
 - 화면 캡처 이미지는 **기기 안에서만** 분석되며 저장되거나 외부로 전송되지 않습니다.
 - 순위 업데이트 시 PvPoke의 공개 GitHub 원본(`raw.githubusercontent.com/pvpoke/pvpoke`)에서 랭킹 JSON만 내려받습니다.
+- 앱 업데이트 확인 시 저장소의 `version.json`을 읽고, 업데이트를 선택한 경우에만 GitHub Release의 APK를 내려받습니다.
 - 이 앱은 Niantic · Scopely · The Pokémon Company와 관련 없는 **비공식 도우미 앱**입니다.
 - 게임 서비스의 이용 약관을 지켜 사용하세요. 화면 캡처 기반 자동화 도구 사용은 이용 약관 위반으로 간주될 수 있으므로, 사용에 따른 책임은 사용자 본인에게 있습니다.
 - 막대 인식은 화면 해상도·비율·게임 UI 업데이트에 따라 값이 어긋날 수 있으므로 카드의 − / + 보정 버튼으로 확인하세요.
