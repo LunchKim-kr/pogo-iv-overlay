@@ -1,23 +1,45 @@
 # 포고 개체값 도우미 (pogo-iv-overlay)
 
 포켓몬 GO의 **‘평가하기(포켓몬을 조사한다)’** 화면을 화면 캡처로 읽어,
-개체값(IV: 공격·방어·체력 0~15)과 육성 추천을 게임 화면 위 플로팅 카드로 보여 주는 Android 앱입니다.
+개체값(IV: 공격·방어·체력 0~15), 리그별 개체값 순위·PvPoke 메타 순위, 진화 후보와
+육성 추천을 게임 화면 위 플로팅 카드로 보여 주는 Android 앱입니다. (v2.0.0)
 
 ## 주요 기능
 
 - **플로팅 IV 버튼**: 다른 앱 위에 표시되는 드래그 가능한 `IV` 원형 버튼
-- **원탭 분석**: 버튼을 누르면 화면을 한 장 캡처해 분석
-  - **ML Kit 텍스트 인식(한국어 + 라틴)**: 포켓몬 이름과 `CP` 숫자 추출
-  - **픽셀 기반 막대 분석**: 평가하기 카드의 공격/방어/체력 막대(주황 `#EE9A23`/`#F3A530`, 15-IV 분홍/빨강 `#E16472`/`#DE596A`, 회색 트랙)를 샘플링해 0~15 추정
-- **플로팅 결과 카드**: 이름 · CP · 개체값 합계/퍼센트 · 추천 한 줄 · 이유 표시
-  - 공격/방어/체력 **− / + 보정 버튼**으로 화면 비율이 달라 막대 인식이 어긋나도 즉시 재계산
-- **내장 메타 DB(약 100종)**: 한국어/영어 이름, 종족값(공격/방어/체력), 레이드 · 슈퍼리그 · 하이퍼리그 · 마스터리그 티어
-- **추천 문구**
+  - **짧게 탭**: 화면을 한 장 캡처해 분석
+  - **길게 누르기(0.55초)**: 오버레이 종료 (`오버레이를 종료했어요` 토스트)
+  - 결과 카드의 **오버레이 끄기** 버튼, 알림의 **중지** 액션으로도 종료 가능
+- **전체 포켓몬 도감 (1,754종)**: PvPoke `gamemaster/pokemon.json`의 모든 종/폼(그림자·메가·지역폼 포함)에
+  PokéAPI 한국어 이름, 영어 이름, 종족값, 진화 정보를 번들 (`assets/pokemon_db.json`)
+- **인식률 개선 OCR**:
+  - 전체 화면 + **중상단 크롭 영역(y 25%~65%, 1.6배 확대)** 양쪽에 ML Kit 한국어·라틴 인식 실행
+  - OCR 줄 정규화(`♂`, `♀`, `★`, `그림자`, `정화`, `Shadow`, `Purified`, 공백/문장부호 제거) 후
+    전체 한/영 이름에 대해 **정확 일치 → 부분 포함 → 퍼지(Levenshtein)** 매칭
+  - **✏️ 이름 변경**: 커스텀 별명으로 이름이 안 잡혀도 검색 가능한 이름 선택 창에서 2탭으로 종을 골라 즉시 재계산
+- **리그별 정밀 분석**:
+  - 정확한 Pokémon GO CPM 표(레벨 1.0~51.0, 0.5 단위)와 **Stat Product IV 순위(#1~#4096, Rank 1 대비 %)**,
+    최적 레벨·CP 계산 (레벨 50 기준, 표준 PvP IV 계산)
+  - **슈퍼리그(CP ≤ 1500) / 하이퍼리그(CP ≤ 2500) / 마스터리그(무제한, IV%)**
+  - **진화·메가 후보까지 함께 평가** (예: 미뇽 → 신뇽 → 망나뇽, 리자몽 → 메가리자몽 X/Y)
+  - 카드에 리그별 `개체값 순위(#XX, %) · Lv/CP · 메타 순위(#XX, S~D티어)`와 진화 후보 요약 표시
+- **기록 · 비교**:
+  - 분석할 때마다 `filesDir/appraisal_history.json`에 자동 저장, − / + 보정·이름 변경 시 같은 기록 갱신
+  - Material 3 탭 `오버레이` | `기록 · 비교`
+  - 이름 검색, 정렬(최신순 / 개체값% / 슈퍼리그 순위 / 하이퍼리그 순위), 체크박스 다중 선택,
+    **선택 비교 (N마리)** → 가로 스크롤 표에서 CP·공/방/체·IV%·슈퍼/하이퍼 순위와 최적 CP·마스터/레이드 티어를
+    나란히 비교하고 각 행의 최고값을 강조
+  - 결과 카드의 **📋 기록/비교** 버튼으로 바로 기록 탭 열기
+- **PvPoke 순위 자동 업데이트**:
+  - 앱/서비스 시작 시 24시간마다 백그라운드로 PvPoke overall 랭킹(`rankings-1500/2500/10000.json`)을 내려받아
+    `filesDir/pvpoke_rankings_cache.json`에 `speciesId·score·rating·rank`만 캐시
+  - 오프라인이면 기본 내장 `assets/rankings_default.json` 사용
+  - 앱의 **PvPoke 순위 데이터** 카드에서 기준일·상태 확인 및 **순위 데이터 지금 업데이트** 버튼 제공
+- **내장 메타 DB & 추천 문구**:
   - `✨ 100% / 고개체 보관`
   - `🌟 보관 추천 (레이드 / 마스터리그)`
   - `⚔️ 배틀리그 유망주 (슈퍼 / 하이퍼리그)`
   - `🔄 사탕 / 교환 / 박사행 추천`
-- DB에 없는 포켓몬도 개체값 비율과 공격/방어/체력 분포만으로 일반 추천을 제공합니다.
 
 ## 사용 방법
 
@@ -25,7 +47,10 @@
 2. **‘화면 캡처 허용 후 오버레이 시작’**을 누르고, Android 화면 캡처 동의 창에서 **‘지금 시작’**을 선택합니다.
 3. 포켓몬 GO에서 포켓몬의 **평가하기(조사한다)** 화면을 띄웁니다.
 4. 화면의 플로팅 **IV** 버튼을 탭하면 잠시 버튼과 카드가 숨겨진 뒤(캡처 화면에 남지 않도록) 결과 카드가 나타납니다.
-5. 막대 값이 실제와 다르면 카드의 **− / +** 버튼으로 보정하세요. 추천이 즉시 다시 계산됩니다.
+5. 막대 값이 실제와 다르면 카드의 **− / +** 버튼으로 보정하세요. 리그 순위와 추천이 즉시 다시 계산됩니다.
+6. 이름이 다르게 인식되면 **✏️ 이름 변경**에서 종을 검색해 선택하세요. 바로 재계산되고 기록도 갱신됩니다.
+7. **📋 기록/비교** 또는 앱의 **기록 · 비교** 탭에서 저장된 기록을 검색·정렬·다중 선택해 나란히 비교할 수 있습니다.
+8. 오버레이를 끄려면 IV 버튼을 **길게 누르거나** 카드의 **오버레이 끄기**(또는 알림의 **중지**)를 누릅니다.
 
 > Android 14(API 34) 이상에서는 화면 캡처 권한 동의를 실행할 때마다 새로 받아야 하며,
 > 서비스는 `startForeground(..., FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)`을 `getMediaProjection()`보다 먼저 호출하고,
@@ -52,16 +77,18 @@
 
 ```bash
 export ANDROID_HOME=/path/to/android-sdk
-./gradlew assembleDebug        # APK: app/build/outputs/apk/debug/app-debug.apk
 ./gradlew testDebugUnitTest    # 단위 테스트
+./gradlew assembleDebug        # APK: app/build/outputs/apk/debug/app-debug.apk
+./gradlew lintDebug            # Android Lint
 ```
 
 ## 기술 스택
 
 - Kotlin 1.9.24 · Android Gradle Plugin 8.5.2 · Gradle 8.7
 - compileSdk 34 · minSdk 26 · targetSdk 34
-- `androidx.core:core-ktx:1.13.1`, `androidx.appcompat:appcompat:1.7.0`, `com.google.android.material:material:1.12.0`
+- `androidx.core:core-ktx:1.13.1`, `androidx.appcompat:appcompat:1.7.0`, `com.google.android.material:material:1.12.0`, `androidx.recyclerview:recyclerview:1.3.2`
 - `com.google.mlkit:text-recognition:16.0.1`, `com.google.mlkit:text-recognition-korean:16.0.0`
+- 데이터: PvPoke gamemaster/rankings (GitHub raw) + PokéAPI 한국어 종 이름
 
 ## 프로젝트 구조
 
@@ -75,19 +102,27 @@ pogo-iv-overlay/
    └─ src/
       ├─ main/
       │  ├─ AndroidManifest.xml
+      │  ├─ assets/
+      │  │  ├─ pokemon_db.json          # 전체 도감 1,754종 (한/영 이름·종족값·진화·태그)
+      │  │  └─ rankings_default.json    # PvPoke 기본 랭킹 (1500/2500/10000)
       │  ├─ java/com/pogoivoverlay/
-      │  │  ├─ MainActivity.kt        # 권한 안내 · 화면 캡처 동의 · 서비스 시작/중지
-      │  │  ├─ OverlayService.kt      # MediaProjection + 플로팅 버튼/카드 + 캡처/분석 흐름
-      │  │  ├─ IvAnalyzer.kt          # ML Kit OCR(한/영) + CP/이름 파싱 + 막대 감지 연결
-      │  │  ├─ BarDetector.kt         # 순수 Kotlin 픽셀 기반 IV 막대 감지(화이트 카드 + 다크 카드 폴백)
-      │  │  └─ PokemonEvaluator.kt    # 메타 DB(약 100종) + 개체값/티어 평가 로직
-      │  └─ res/                      # layout, drawable, values, mipmap(adaptive icon)
-      └─ test/java/com/pogoivoverlay/ # BarDetector / PokemonEvaluator JVM 단위 테스트
+      │  │  ├─ MainActivity.kt          # 탭(오버레이 | 기록 · 비교), 권한/시작/중지, 기록 목록·비교 다이얼로그
+      │  │  ├─ OverlayService.kt        # MediaProjection + 플로팅 버튼/카드, 이름 선택 창, 길게 눌러 종료
+      │  │  ├─ IvAnalyzer.kt            # ML Kit OCR(전체+중상단 크롭, 한/영) + CP/이름 파싱 + 막대 감지
+      │  │  ├─ BarDetector.kt           # 순수 Kotlin 픽셀 기반 IV 막대 감지(화이트 카드 + 다크 카드 폴백)
+      │  │  ├─ PokemonEvaluator.kt      # 도감 로딩/이름 정규화·퍼지 매칭/진화 후보/평가 로직
+      │  │  ├─ IvRankCalculator.kt      # CPM 표 + Stat Product IV 순위 계산 (순수 Kotlin)
+      │  │  ├─ HistoryRepository.kt     # appraisal_history.json 저장/갱신/삭제
+      │  │  └─ RankingUpdater.kt        # 24시간 자동 PvPoke 랭킹 다운로드/캐시/폴백
+      │  └─ res/                        # layout, drawable, values, mipmap(adaptive icon)
+      └─ test/java/com/pogoivoverlay/   # BarDetector / IvRank / 도감 / 기록 / 랭킹 업데이터 JVM 테스트
 ```
 
 ## 개인정보 · 주의사항
 
 - 화면 캡처 이미지는 **기기 안에서만** 분석되며 저장되거나 외부로 전송되지 않습니다.
+- 순위 업데이트 시 PvPoke의 공개 GitHub 원본(`raw.githubusercontent.com/pvpoke/pvpoke`)에서 랭킹 JSON만 내려받습니다.
 - 이 앱은 Niantic · Scopely · The Pokémon Company와 관련 없는 **비공식 도우미 앱**입니다.
 - 게임 서비스의 이용 약관을 지켜 사용하세요. 화면 캡처 기반 자동화 도구 사용은 이용 약관 위반으로 간주될 수 있으므로, 사용에 따른 책임은 사용자 본인에게 있습니다.
 - 막대 인식은 화면 해상도·비율·게임 UI 업데이트에 따라 값이 어긋날 수 있으므로 카드의 − / + 보정 버튼으로 확인하세요.
+- IV 순위는 표준 레벨 50 상한 기준의 Stat Product 순위이며, 실제 배틀 성능은 기술·매치업에 따라 달라질 수 있습니다.

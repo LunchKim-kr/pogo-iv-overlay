@@ -1,604 +1,551 @@
 package com.pogoivoverlay
 
+import org.json.JSONArray
+import org.json.JSONObject
 import java.util.Locale
 
-/** One Pokémon species entry in the built-in meta database. */
+/** One Pokémon species/form entry in the full Pokédex + PvPoke database. */
 data class PokemonMeta(
+    val speciesId: String,
+    val dex: Int,
     val ko: String,
+    val baseKo: String,
     val en: String,
     val baseAtk: Int,
     val baseDef: Int,
     val baseSta: Int,
-    val raidTier: String,
-    val greatTier: String,
-    val ultraTier: String,
-    val masterTier: String,
+    val familyId: String? = null,
+    val parent: String? = null,
+    val evolutions: List<String> = emptyList(),
+    val tags: List<String> = emptyList(),
+    val shadow: Boolean = false,
+    val mega: Boolean = false,
+    val defaultForm: Boolean = true,
+    val baseAliasPriority: Int = 0,
     val aliases: List<String> = emptyList()
 ) {
     val displayName: String get() = ko
+    val raidTier: String get() = PokemonDatabase.raidTierFor(baseAtk)
+    val isLegendaryLike: Boolean
+        get() = tags.any { it == "legendary" || it == "ultrabeast" || it == "mythical" }
+    val isMegaOrPrimal: Boolean get() = mega || speciesId.contains("_primal")
 }
 
-/** Built-in meta database (~100 popular Pokémon). Base stats come from Pokémon GO. */
+/** PvPoke meta ranking entry for one league. */
+data class MetaRankInfo(
+    val rank: Int,
+    val score: Double,
+    val rating: Int
+) {
+    val tier: String get() = tierForScore(score)
+
+    companion object {
+        fun tierForScore(score: Double): String = when {
+            score >= 90.0 -> "S"
+            score >= 80.0 -> "A"
+            score >= 70.0 -> "B"
+            score >= 60.0 -> "C"
+            else -> "D"
+        }
+    }
+}
+
+enum class League(val key: String, val label: String, val cpCap: Int?) {
+    GREAT(PokemonDatabase.LEAGUE_GREAT, "슈퍼리그", 1500),
+    ULTRA(PokemonDatabase.LEAGUE_ULTRA, "하이퍼리그", 2500),
+    MASTER(PokemonDatabase.LEAGUE_MASTER, "마스터리그", null)
+}
+
+data class LeagueStat(
+    val league: League,
+    val meta: PokemonMeta,
+    val ivRank: IvRankCalculator.IvRankResult?,
+    val metaRank: MetaRankInfo?,
+    val ivPercent: Double
+) {
+    val metaTier: String? get() = metaRank?.tier
+    val rankPercent: Double? get() = ivRank?.percentOfBest
+}
+
+data class CandidateResult(
+    val meta: PokemonMeta,
+    val great: LeagueStat,
+    val ultra: LeagueStat,
+    val master: LeagueStat
+)
+
+/** Full Pokédex database (all PvPoke gamemaster entries, 1,700+) + PvPoke rankings. */
 object PokemonDatabase {
 
-    val all: List<PokemonMeta> = listOf(
-        PokemonMeta(
-            ko = "망나뇽", en = "Dragonite",
-            baseAtk = 263, baseDef = 198, baseSta = 209,
-            raidTier = "A", greatTier = "D", ultraTier = "D", masterTier = "B",
-        ),
-        PokemonMeta(
-            ko = "마기라스", en = "Tyranitar",
-            baseAtk = 251, baseDef = 207, baseSta = 225,
-            raidTier = "B", greatTier = "-", ultraTier = "D", masterTier = "B",
-        ),
-        PokemonMeta(
-            ko = "보만다", en = "Salamence",
-            baseAtk = 277, baseDef = 168, baseSta = 216,
-            raidTier = "A", greatTier = "D", ultraTier = "D", masterTier = "B",
-        ),
-        PokemonMeta(
-            ko = "메타그로스", en = "Metagross",
-            baseAtk = 257, baseDef = 228, baseSta = 190,
-            raidTier = "A", greatTier = "-", ultraTier = "D", masterTier = "S",
-        ),
-        PokemonMeta(
-            ko = "한카리아스", en = "Garchomp",
-            baseAtk = 261, baseDef = 193, baseSta = 239,
-            raidTier = "A", greatTier = "-", ultraTier = "D", masterTier = "A",
-        ),
-        PokemonMeta(
-            ko = "뮤츠", en = "Mewtwo",
-            baseAtk = 300, baseDef = 182, baseSta = 214,
-            raidTier = "S", greatTier = "-", ultraTier = "-", masterTier = "B",
-        ),
-        PokemonMeta(
-            ko = "레쿠쟈", en = "Rayquaza",
-            baseAtk = 284, baseDef = 170, baseSta = 213,
-            raidTier = "S", greatTier = "-", ultraTier = "D", masterTier = "B",
-        ),
-        PokemonMeta(
-            ko = "그란돈", en = "Groudon",
-            baseAtk = 270, baseDef = 228, baseSta = 205,
-            raidTier = "S", greatTier = "-", ultraTier = "-", masterTier = "A",
-        ),
-        PokemonMeta(
-            ko = "가이오가", en = "Kyogre",
-            baseAtk = 270, baseDef = 228, baseSta = 205,
-            raidTier = "S", greatTier = "-", ultraTier = "D", masterTier = "S",
-        ),
-        PokemonMeta(
-            ko = "디아루가", en = "Dialga",
-            baseAtk = 275, baseDef = 211, baseSta = 205,
-            raidTier = "A", greatTier = "-", ultraTier = "D", masterTier = "A",
-            aliases = listOf("디아루가 오리진"),
-        ),
-        PokemonMeta(
-            ko = "펄기아", en = "Palkia",
-            baseAtk = 280, baseDef = 215, baseSta = 189,
-            raidTier = "S", greatTier = "-", ultraTier = "C", masterTier = "A",
-            aliases = listOf("펄기아 오리진"),
-        ),
-        PokemonMeta(
-            ko = "기라티나", en = "Giratina (Origin)",
-            baseAtk = 225, baseDef = 187, baseSta = 284,
-            raidTier = "B", greatTier = "-", ultraTier = "C", masterTier = "B",
-            aliases = listOf("기라티나 오리진", "기라티나(오리진)", "giratina"),
-        ),
-        PokemonMeta(
-            ko = "기라티나(어나더)", en = "Giratina (Altered)",
-            baseAtk = 187, baseDef = 225, baseSta = 284,
-            raidTier = "C", greatTier = "-", ultraTier = "S", masterTier = "A",
-            aliases = listOf("기라티나 어나더"),
-        ),
-        PokemonMeta(
-            ko = "네크로즈마", en = "Necrozma",
-            baseAtk = 277, baseDef = 220, baseSta = 200,
-            raidTier = "A", greatTier = "-", ultraTier = "-", masterTier = "S",
-            aliases = listOf("네크로즈마 황혼의 갈기", "네크로즈마(황혼의갈기)", "necrozma"),
-        ),
-        PokemonMeta(
-            ko = "라티오스", en = "Latios",
-            baseAtk = 268, baseDef = 212, baseSta = 190,
-            raidTier = "A", greatTier = "D", ultraTier = "D", masterTier = "A",
-        ),
-        PokemonMeta(
-            ko = "테라키온", en = "Terrakion",
-            baseAtk = 260, baseDef = 192, baseSta = 209,
-            raidTier = "A", greatTier = "-", ultraTier = "-", masterTier = "C",
-        ),
-        PokemonMeta(
-            ko = "맘모꾸리", en = "Mamoswine",
-            baseAtk = 247, baseDef = 146, baseSta = 242,
-            raidTier = "S", greatTier = "D", ultraTier = "C", masterTier = "B",
-        ),
-        PokemonMeta(
-            ko = "거대코뿌리", en = "Rhyperior",
-            baseAtk = 241, baseDef = 190, baseSta = 251,
-            raidTier = "A", greatTier = "-", ultraTier = "D", masterTier = "A",
-        ),
-        PokemonMeta(
-            ko = "삼삼드래", en = "Hydreigon",
-            baseAtk = 256, baseDef = 188, baseSta = 211,
-            raidTier = "A", greatTier = "A", ultraTier = "A", masterTier = "B",
-        ),
-        PokemonMeta(
-            ko = "팬텀", en = "Gengar",
-            baseAtk = 261, baseDef = 149, baseSta = 155,
-            raidTier = "A", greatTier = "-", ultraTier = "D", masterTier = "-",
-        ),
-        PokemonMeta(
-            ko = "괴력몬", en = "Machamp",
-            baseAtk = 234, baseDef = 159, baseSta = 207,
-            raidTier = "B", greatTier = "B", ultraTier = "C", masterTier = "C",
-        ),
-        PokemonMeta(
-            ko = "갸라도스", en = "Gyarados",
-            baseAtk = 237, baseDef = 186, baseSta = 216,
-            raidTier = "C", greatTier = "D", ultraTier = "B", masterTier = "A",
-        ),
-        PokemonMeta(
-            ko = "잠만보", en = "Snorlax",
-            baseAtk = 190, baseDef = 169, baseSta = 330,
-            raidTier = "D", greatTier = "B", ultraTier = "S", masterTier = "B",
-        ),
-        PokemonMeta(
-            ko = "해피너스", en = "Blissey",
-            baseAtk = 129, baseDef = 169, baseSta = 496,
-            raidTier = "D", greatTier = "-", ultraTier = "-", masterTier = "D",
-        ),
-        PokemonMeta(
-            ko = "픽시", en = "Clefable",
-            baseAtk = 178, baseDef = 162, baseSta = 216,
-            raidTier = "D", greatTier = "S", ultraTier = "S", masterTier = "-",
-        ),
-        PokemonMeta(
-            ko = "마릴리", en = "Azumarill",
-            baseAtk = 112, baseDef = 152, baseSta = 225,
-            raidTier = "D", greatTier = "A", ultraTier = "-", masterTier = "-",
-        ),
-        PokemonMeta(
-            ko = "파비코리", en = "Altaria",
-            baseAtk = 141, baseDef = 201, baseSta = 181,
-            raidTier = "D", greatTier = "S", ultraTier = "C", masterTier = "-",
-        ),
-        PokemonMeta(
-            ko = "무장조", en = "Skarmory",
-            baseAtk = 148, baseDef = 226, baseSta = 163,
-            raidTier = "D", greatTier = "C", ultraTier = "C", masterTier = "-",
-        ),
-        PokemonMeta(
-            ko = "메가니움", en = "Meganium",
-            baseAtk = 168, baseDef = 202, baseSta = 190,
-            raidTier = "D", greatTier = "D", ultraTier = "C", masterTier = "-",
-        ),
-        PokemonMeta(
-            ko = "블래키", en = "Umbreon",
-            baseAtk = 126, baseDef = 240, baseSta = 216,
-            raidTier = "D", greatTier = "A", ultraTier = "B", masterTier = "D",
-        ),
-        PokemonMeta(
-            ko = "에브이", en = "Espeon",
-            baseAtk = 261, baseDef = 175, baseSta = 163,
-            raidTier = "C", greatTier = "-", ultraTier = "-", masterTier = "D",
-        ),
-        PokemonMeta(
-            ko = "이브이", en = "Eevee",
-            baseAtk = 104, baseDef = 114, baseSta = 146,
-            raidTier = "D", greatTier = "-", ultraTier = "-", masterTier = "-",
-        ),
-        PokemonMeta(
-            ko = "리자몽", en = "Charizard",
-            baseAtk = 223, baseDef = 173, baseSta = 186,
-            raidTier = "B", greatTier = "C", ultraTier = "B", masterTier = "C",
-        ),
-        PokemonMeta(
-            ko = "이상해꽃", en = "Venusaur",
-            baseAtk = 198, baseDef = 189, baseSta = 190,
-            raidTier = "B", greatTier = "D", ultraTier = "C", masterTier = "C",
-        ),
-        PokemonMeta(
-            ko = "거북왕", en = "Blastoise",
-            baseAtk = 171, baseDef = 207, baseSta = 188,
-            raidTier = "D", greatTier = "A", ultraTier = "A", masterTier = "D",
-        ),
-        PokemonMeta(
-            ko = "로즈레이드", en = "Roserade",
-            baseAtk = 243, baseDef = 185, baseSta = 155,
-            raidTier = "A", greatTier = "D", ultraTier = "C", masterTier = "C",
-        ),
-        PokemonMeta(
-            ko = "램펄드", en = "Rampardos",
-            baseAtk = 295, baseDef = 109, baseSta = 219,
-            raidTier = "S", greatTier = "-", ultraTier = "-", masterTier = "D",
-        ),
-        PokemonMeta(
-            ko = "몰드류", en = "Excadrill",
-            baseAtk = 255, baseDef = 129, baseSta = 242,
-            raidTier = "A", greatTier = "-", ultraTier = "D", masterTier = "C",
-        ),
-        PokemonMeta(
-            ko = "불비달마", en = "Darmanitan",
-            baseAtk = 263, baseDef = 114, baseSta = 233,
-            raidTier = "A", greatTier = "D", ultraTier = "D", masterTier = "C",
-            aliases = listOf("darmanitan"),
-        ),
-        PokemonMeta(
-            ko = "루카리오", en = "Lucario",
-            baseAtk = 236, baseDef = 144, baseSta = 172,
-            raidTier = "A", greatTier = "-", ultraTier = "D", masterTier = "-",
-        ),
-        PokemonMeta(
-            ko = "토게키스", en = "Togekiss",
-            baseAtk = 225, baseDef = 217, baseSta = 198,
-            raidTier = "B", greatTier = "B", ultraTier = "B", masterTier = "A",
-        ),
-        PokemonMeta(
-            ko = "가디안", en = "Gardevoir",
-            baseAtk = 237, baseDef = 195, baseSta = 169,
-            raidTier = "A", greatTier = "D", ultraTier = "D", masterTier = "C",
-        ),
-        PokemonMeta(
-            ko = "엘레이드", en = "Gallade",
-            baseAtk = 237, baseDef = 195, baseSta = 169,
-            raidTier = "B", greatTier = "D", ultraTier = "C", masterTier = "C",
-        ),
-        PokemonMeta(
-            ko = "님피아", en = "Sylveon",
-            baseAtk = 203, baseDef = 205, baseSta = 216,
-            raidTier = "C", greatTier = "C", ultraTier = "B", masterTier = "B",
-        ),
-        PokemonMeta(
-            ko = "글라이온", en = "Gliscor",
-            baseAtk = 185, baseDef = 222, baseSta = 181,
-            raidTier = "D", greatTier = "C", ultraTier = "C", masterTier = "D",
-        ),
-        PokemonMeta(
-            ko = "파르셀", en = "Cloyster",
-            baseAtk = 186, baseDef = 256, baseSta = 137,
-            raidTier = "C", greatTier = "-", ultraTier = "-", masterTier = "-",
-        ),
-        PokemonMeta(
-            ko = "전룡", en = "Ampharos",
-            baseAtk = 211, baseDef = 169, baseSta = 207,
-            raidTier = "C", greatTier = "C", ultraTier = "S", masterTier = "C",
-        ),
-        PokemonMeta(
-            ko = "질뻐기", en = "Swalot",
-            baseAtk = 140, baseDef = 159, baseSta = 225,
-            raidTier = "D", greatTier = "C", ultraTier = "D", masterTier = "-",
-        ),
-        PokemonMeta(
-            ko = "트리토돈", en = "Gastrodon",
-            baseAtk = 169, baseDef = 143, baseSta = 244,
-            raidTier = "D", greatTier = "C", ultraTier = "B", masterTier = "-",
-        ),
-        PokemonMeta(
-            ko = "랜드로스", en = "Landorus (Therian)",
-            baseAtk = 289, baseDef = 179, baseSta = 205,
-            raidTier = "S", greatTier = "-", ultraTier = "D", masterTier = "S",
-            aliases = listOf("랜드로스 화신", "landorus"),
-        ),
-        PokemonMeta(
-            ko = "볼트로스", en = "Thundurus (Therian)",
-            baseAtk = 295, baseDef = 161, baseSta = 188,
-            raidTier = "S", greatTier = "-", ultraTier = "D", masterTier = "B",
-            aliases = listOf("볼트로스 화신", "thundurus"),
-        ),
-        PokemonMeta(
-            ko = "제크로무", en = "Zekrom",
-            baseAtk = 275, baseDef = 211, baseSta = 205,
-            raidTier = "A", greatTier = "-", ultraTier = "C", masterTier = "A",
-        ),
-        PokemonMeta(
-            ko = "레시라무", en = "Reshiram",
-            baseAtk = 275, baseDef = 211, baseSta = 205,
-            raidTier = "A", greatTier = "-", ultraTier = "C", masterTier = "S",
-        ),
-        PokemonMeta(
-            ko = "큐레무", en = "Kyurem",
-            baseAtk = 246, baseDef = 170, baseSta = 245,
-            raidTier = "B", greatTier = "-", ultraTier = "B", masterTier = "A",
-            aliases = listOf("큐레무 블랙", "큐레무 화이트", "kyurem black", "kyurem white"),
-        ),
-        PokemonMeta(
-            ko = "이벨타르", en = "Yveltal",
-            baseAtk = 250, baseDef = 185, baseSta = 246,
-            raidTier = "A", greatTier = "-", ultraTier = "C", masterTier = "A",
-        ),
-        PokemonMeta(
-            ko = "제르네아스", en = "Xerneas",
-            baseAtk = 250, baseDef = 185, baseSta = 246,
-            raidTier = "A", greatTier = "-", ultraTier = "C", masterTier = "S",
-        ),
-        PokemonMeta(
-            ko = "자시안", en = "Zacian (Hero)",
-            baseAtk = 254, baseDef = 236, baseSta = 192,
-            raidTier = "B", greatTier = "-", ultraTier = "-", masterTier = "B",
-            aliases = listOf("zacian"),
-        ),
-        PokemonMeta(
-            ko = "자시안(검왕)", en = "Zacian (Crowned Sword)",
-            baseAtk = 332, baseDef = 240, baseSta = 192,
-            raidTier = "S", greatTier = "-", ultraTier = "-", masterTier = "S",
-            aliases = listOf("자시안 검왕"),
-        ),
-        PokemonMeta(
-            ko = "무한다이노", en = "Eternatus",
-            baseAtk = 278, baseDef = 192, baseSta = 268,
-            raidTier = "A", greatTier = "-", ultraTier = "D", masterTier = "S",
-        ),
-        PokemonMeta(
-            ko = "크레세리아", en = "Cresselia",
-            baseAtk = 152, baseDef = 258, baseSta = 260,
-            raidTier = "D", greatTier = "B", ultraTier = "A", masterTier = "B",
-        ),
-        PokemonMeta(
-            ko = "레지스틸", en = "Registeel",
-            baseAtk = 143, baseDef = 285, baseSta = 190,
-            raidTier = "D", greatTier = "B", ultraTier = "A", masterTier = "C",
-        ),
-        PokemonMeta(
-            ko = "데오키시스", en = "Deoxys (Defense)",
-            baseAtk = 144, baseDef = 330, baseSta = 137,
-            raidTier = "D", greatTier = "A", ultraTier = "A", masterTier = "D",
-            aliases = listOf("데오키시스 디펜스", "deoxys"),
-        ),
-        PokemonMeta(
-            ko = "대짱이", en = "Swampert",
-            baseAtk = 208, baseDef = 175, baseSta = 225,
-            raidTier = "B", greatTier = "A", ultraTier = "A", masterTier = "B",
-        ),
-        PokemonMeta(
-            ko = "메깅", en = "Whiscash",
-            baseAtk = 151, baseDef = 141, baseSta = 242,
-            raidTier = "D", greatTier = "D", ultraTier = "D", masterTier = "-",
-        ),
-        PokemonMeta(
-            ko = "어흥염", en = "Incineroar",
-            baseAtk = 214, baseDef = 175, baseSta = 216,
-            raidTier = "C", greatTier = "D", ultraTier = "C", masterTier = "C",
-        ),
-        PokemonMeta(
-            ko = "누리레느", en = "Goodra",
-            baseAtk = 220, baseDef = 242, baseSta = 207,
-            raidTier = "B", greatTier = "B", ultraTier = "B", masterTier = "A",
-        ),
-        PokemonMeta(
-            ko = "모크나이퍼", en = "Decidueye",
-            baseAtk = 210, baseDef = 179, baseSta = 186,
-            raidTier = "C", greatTier = "-", ultraTier = "C", masterTier = "C",
-        ),
-        PokemonMeta(
-            ko = "루기아", en = "Lugia",
-            baseAtk = 193, baseDef = 310, baseSta = 235,
-            raidTier = "C", greatTier = "-", ultraTier = "C", masterTier = "S",
-        ),
-        PokemonMeta(
-            ko = "칠색조", en = "Ho-Oh",
-            baseAtk = 239, baseDef = 244, baseSta = 214,
-            raidTier = "B", greatTier = "-", ultraTier = "D", masterTier = "S",
-        ),
-        PokemonMeta(
-            ko = "개굴닌자", en = "Greninja",
-            baseAtk = 223, baseDef = 152, baseSta = 176,
-            raidTier = "A", greatTier = "C", ultraTier = "A", masterTier = "-",
-        ),
-        PokemonMeta(
-            ko = "라이코우", en = "Raikou",
-            baseAtk = 241, baseDef = 195, baseSta = 207,
-            raidTier = "B", greatTier = "C", ultraTier = "B", masterTier = "B",
-        ),
-        PokemonMeta(
-            ko = "다크라이", en = "Darkrai",
-            baseAtk = 285, baseDef = 198, baseSta = 172,
-            raidTier = "A", greatTier = "-", ultraTier = "-", masterTier = "B",
-        ),
-        PokemonMeta(
-            ko = "제네섹트", en = "Genesect",
-            baseAtk = 252, baseDef = 199, baseSta = 174,
-            raidTier = "B", greatTier = "D", ultraTier = "C", masterTier = "B",
-        ),
-        PokemonMeta(
-            ko = "샤미드", en = "Vaporeon",
-            baseAtk = 205, baseDef = 161, baseSta = 277,
-            raidTier = "C", greatTier = "-", ultraTier = "D", masterTier = "C",
-        ),
-        PokemonMeta(
-            ko = "쥬피썬더", en = "Jolteon",
-            baseAtk = 232, baseDef = 182, baseSta = 163,
-            raidTier = "D", greatTier = "-", ultraTier = "-", masterTier = "D",
-        ),
-        PokemonMeta(
-            ko = "부스터", en = "Flareon",
-            baseAtk = 246, baseDef = 179, baseSta = 163,
-            raidTier = "C", greatTier = "-", ultraTier = "-", masterTier = "C",
-        ),
-        PokemonMeta(
-            ko = "리피아", en = "Leafeon",
-            baseAtk = 216, baseDef = 219, baseSta = 163,
-            raidTier = "D", greatTier = "-", ultraTier = "-", masterTier = "D",
-        ),
-        PokemonMeta(
-            ko = "글레이시아", en = "Glaceon",
-            baseAtk = 238, baseDef = 205, baseSta = 163,
-            raidTier = "C", greatTier = "-", ultraTier = "-", masterTier = "D",
-        ),
-        PokemonMeta(
-            ko = "윈디", en = "Arcanine",
-            baseAtk = 227, baseDef = 166, baseSta = 207,
-            raidTier = "C", greatTier = "-", ultraTier = "-", masterTier = "D",
-        ),
-        PokemonMeta(
-            ko = "프테라", en = "Aerodactyl",
-            baseAtk = 221, baseDef = 159, baseSta = 190,
-            raidTier = "B", greatTier = "-", ultraTier = "D", masterTier = "C",
-        ),
-        PokemonMeta(
-            ko = "다투곰", en = "Ursaluna",
-            baseAtk = 243, baseDef = 181, baseSta = 277,
-            raidTier = "B", greatTier = "C", ultraTier = "C", masterTier = "S",
-        ),
-        PokemonMeta(
-            ko = "멜메탈", en = "Melmetal",
-            baseAtk = 226, baseDef = 190, baseSta = 264,
-            raidTier = "B", greatTier = "S", ultraTier = "A", masterTier = "A",
-        ),
-        PokemonMeta(
-            ko = "히드런", en = "Heatran",
-            baseAtk = 251, baseDef = 213, baseSta = 209,
-            raidTier = "B", greatTier = "-", ultraTier = "D", masterTier = "B",
-        ),
-        PokemonMeta(
-            ko = "카푸느지느", en = "Tapu Fini",
-            baseAtk = 189, baseDef = 254, baseSta = 172,
-            raidTier = "D", greatTier = "D", ultraTier = "C", masterTier = "B",
-        ),
-        PokemonMeta(
-            ko = "카푸꼬꼬꼭", en = "Tapu Koko",
-            baseAtk = 250, baseDef = 181, baseSta = 172,
-            raidTier = "B", greatTier = "-", ultraTier = "-", masterTier = "C",
-        ),
-        PokemonMeta(
-            ko = "카푸나비나", en = "Tapu Lele",
-            baseAtk = 259, baseDef = 208, baseSta = 172,
-            raidTier = "B", greatTier = "-", ultraTier = "D", masterTier = "A",
-        ),
-        PokemonMeta(
-            ko = "카푸브루루", en = "Tapu Bulu",
-            baseAtk = 249, baseDef = 215, baseSta = 172,
-            raidTier = "B", greatTier = "-", ultraTier = "-", masterTier = "B",
-        ),
-        PokemonMeta(
-            ko = "액스라이즈", en = "Haxorus",
-            baseAtk = 284, baseDef = 172, baseSta = 183,
-            raidTier = "A", greatTier = "-", ultraTier = "-", masterTier = "C",
-        ),
-        PokemonMeta(
-            ko = "노보청", en = "Conkeldurr",
-            baseAtk = 243, baseDef = 158, baseSta = 233,
-            raidTier = "B", greatTier = "C", ultraTier = "C", masterTier = "B",
-        ),
-        PokemonMeta(
-            ko = "포푸니라", en = "Weavile",
-            baseAtk = 243, baseDef = 171, baseSta = 172,
-            raidTier = "A", greatTier = "-", ultraTier = "-", masterTier = "D",
-        ),
-        PokemonMeta(
-            ko = "자포코일", en = "Magnezone",
-            baseAtk = 238, baseDef = 205, baseSta = 172,
-            raidTier = "B", greatTier = "C", ultraTier = "C", masterTier = "C",
-        ),
-        PokemonMeta(
-            ko = "에레키블", en = "Electivire",
-            baseAtk = 249, baseDef = 163, baseSta = 181,
-            raidTier = "B", greatTier = "D", ultraTier = "C", masterTier = "C",
-        ),
-        PokemonMeta(
-            ko = "마그마번", en = "Magmortar",
-            baseAtk = 247, baseDef = 172, baseSta = 181,
-            raidTier = "B", greatTier = "-", ultraTier = "-", masterTier = "C",
-        ),
-        PokemonMeta(
-            ko = "야느와르몽", en = "Dusknoir",
-            baseAtk = 180, baseDef = 254, baseSta = 128,
-            raidTier = "D", greatTier = "B", ultraTier = "A", masterTier = "-",
-        ),
-        PokemonMeta(
-            ko = "샹델라", en = "Chandelure",
-            baseAtk = 271, baseDef = 182, baseSta = 155,
-            raidTier = "A", greatTier = "-", ultraTier = "-", masterTier = "C",
-        ),
-        PokemonMeta(
-            ko = "불카모스", en = "Volcarona",
-            baseAtk = 264, baseDef = 189, baseSta = 198,
-            raidTier = "A", greatTier = "-", ultraTier = "-", masterTier = "C",
-        ),
-        PokemonMeta(
-            ko = "짜랑고우거", en = "Kommo-o",
-            baseAtk = 222, baseDef = 240, baseSta = 181,
-            raidTier = "C", greatTier = "B", ultraTier = "B", masterTier = "B",
-            aliases = listOf("kommo-o"),
-        ),
-        PokemonMeta(
-            ko = "드래펄트", en = "Dragapult",
-            baseAtk = 266, baseDef = 170, baseSta = 204,
-            raidTier = "A", greatTier = "-", ultraTier = "-", masterTier = "C",
-        ),
-        PokemonMeta(
-            ko = "대도각참", en = "Kingambit",
-            baseAtk = 238, baseDef = 203, baseSta = 225,
-            raidTier = "B", greatTier = "C", ultraTier = "B", masterTier = "A",
-        ),
-        PokemonMeta(
-            ko = "포푸니크", en = "Sneasler",
-            baseAtk = 259, baseDef = 158, baseSta = 190,
-            raidTier = "B", greatTier = "-", ultraTier = "-", masterTier = "C",
-        ),
-        PokemonMeta(
-            ko = "파이어", en = "Moltres",
-            baseAtk = 251, baseDef = 181, baseSta = 207,
-            raidTier = "B", greatTier = "-", ultraTier = "D", masterTier = "B",
-        ),
-        PokemonMeta(
-            ko = "썬더", en = "Zapdos",
-            baseAtk = 253, baseDef = 185, baseSta = 207,
-            raidTier = "B", greatTier = "D", ultraTier = "B", masterTier = "B",
-        ),
-        PokemonMeta(
-            ko = "프리져", en = "Articuno",
-            baseAtk = 192, baseDef = 236, baseSta = 207,
-            raidTier = "C", greatTier = "C", ultraTier = "B", masterTier = "B",
-        ),
-    )
+    const val LEAGUE_GREAT = "1500"
+    const val LEAGUE_ULTRA = "2500"
+    const val LEAGUE_MASTER = "10000"
+
+    @Volatile private var _all: List<PokemonMeta> = emptyList()
+    @Volatile private var byId: Map<String, PokemonMeta> = emptyMap()
+    @Volatile private var byDex: Map<Int, List<PokemonMeta>> = emptyMap()
+    @Volatile private var byParent: Map<String, List<PokemonMeta>> = emptyMap()
+    @Volatile private var matchKeys: List<MatchKey> = emptyList()
+    @Volatile private var keysByLength: Map<Int, List<MatchKey>> = emptyMap()
+    @Volatile private var rankings: Map<String, Map<String, MetaRankInfo>> = emptyMap()
+    @Volatile private var rankingsUpdated: String? = null
+    @Volatile private var rankingsFromCache: Boolean = false
+    @Volatile private var loaded: Boolean = false
 
     private data class MatchKey(
-        val normalized: String,
-        val isHangul: Boolean,
-        val meta: PokemonMeta
+        val norm: String,
+        val meta: PokemonMeta,
+        val priority: Int,
+        val korean: Boolean
     )
 
-    private val matchKeys: List<MatchKey> = buildList {
-        for (meta in all) {
-            val keys = mutableSetOf<String>()
-            keys.add(meta.ko)
-            keys.add(meta.en)
-            val enBase = meta.en.substringBefore(" (").trim()
-            if (enBase.isNotEmpty()) keys.add(enBase)
-            keys.addAll(meta.aliases)
-            for (key in keys) {
-                val norm = compact(key)
-                if (norm.length >= 2) {
-                    add(MatchKey(norm, norm.any { it.isHangulSyllable() }, meta))
+    val all: List<PokemonMeta>
+        get() {
+            ensureAutoLoaded()
+            return _all
+        }
+
+    val rankingUpdatedLabel: String? get() = rankingsUpdated
+    val isRankingFromCache: Boolean get() = rankingsFromCache
+
+    /** Loads assets + cached/default rankings. Call once at app/service start. */
+    fun ensureLoaded(context: android.content.Context) {
+        if (loaded) return
+        synchronized(this) {
+            if (loaded) return
+            val dbJson = context.assets.open("pokemon_db.json")
+                .bufferedReader(Charsets.UTF_8).use { it.readText() }
+            val rankJson = RankingUpdater.activeRankingsJson(context)
+            loadFromJson(dbJson, rankJson, fromCache = RankingUpdater.cacheFile(context).exists())
+        }
+    }
+
+    private fun ensureAutoLoaded() {
+        if (loaded) return
+        synchronized(this) {
+            if (loaded) return
+            // JVM unit tests expose the assets folder on the test classpath.
+            try {
+                val stream = PokemonDatabase::class.java.classLoader?.getResourceAsStream("pokemon_db.json")
+                if (stream != null) {
+                    val dbJson = stream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                    val rankStream = PokemonDatabase::class.java.classLoader?.getResourceAsStream("rankings_default.json")
+                    val rankJson = rankStream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+                    loadFromJson(dbJson, rankJson, fromCache = false)
                 }
+            } catch (_: Throwable) {
             }
         }
-    }.sortedByDescending { it.normalized.length }
+    }
 
-    /** Removes whitespace and punctuation so OCR spacing quirks do not break matching. */
-    private fun compact(text: String): String {
-        val sb = StringBuilder(text.length)
-        for (ch in text.lowercase(Locale.ROOT)) {
+    fun loadFromJson(dbJson: String, rankingsJson: String? = null, fromCache: Boolean = false) {
+        synchronized(this) {
+            val arr = JSONArray(dbJson)
+            val list = ArrayList<PokemonMeta>(arr.length())
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val evo = ArrayList<String>()
+                o.optJSONArray("evolutions")?.let { ea ->
+                    for (j in 0 until ea.length()) {
+                        val s = ea.optString(j)
+                        if (s.isNotBlank()) evo.add(s)
+                    }
+                }
+                val tagsArr = ArrayList<String>()
+                o.optJSONArray("tags")?.let { ta ->
+                    for (j in 0 until ta.length()) {
+                        val s = ta.optString(j)
+                        if (s.isNotBlank()) tagsArr.add(s)
+                    }
+                }
+                val aliasArr = ArrayList<String>()
+                o.optJSONArray("aliases")?.let { aa ->
+                    for (j in 0 until aa.length()) {
+                        val s = aa.optString(j)
+                        if (s.isNotBlank()) aliasArr.add(s)
+                    }
+                }
+                list.add(
+                    PokemonMeta(
+                        speciesId = o.getString("speciesId"),
+                        dex = o.optInt("dex"),
+                        ko = o.optString("ko"),
+                        baseKo = o.optString("baseKo").ifEmpty { o.optString("ko") },
+                        en = o.optString("en"),
+                        baseAtk = o.optInt("atk"),
+                        baseDef = o.optInt("def"),
+                        baseSta = o.optInt("sta"),
+                        familyId = o.optString("familyId").takeIf { it.isNotBlank() && it != "null" },
+                        parent = o.optString("parent").takeIf { it.isNotBlank() && it != "null" },
+                        evolutions = evo,
+                        tags = tagsArr,
+                        shadow = o.optBoolean("shadow"),
+                        mega = o.optBoolean("mega"),
+                        defaultForm = o.optBoolean("defaultForm", true),
+                        baseAliasPriority = o.optInt("baseAliasPriority", 1),
+                        aliases = aliasArr
+                    )
+                )
+            }
+            _all = list
+            byId = list.associateBy { it.speciesId }
+            byDex = list.groupBy { it.dex }
+            byParent = list.groupBy { it.parent ?: "" }
+            buildMatchKeys(list)
+            loadRankingsJsonInternal(rankingsJson, fromCache)
+            loaded = true
+        }
+    }
+
+    private fun buildMatchKeys(list: List<PokemonMeta>) {
+        val keys = ArrayList<MatchKey>(list.size * 4)
+        val seen = HashSet<String>()
+        for (meta in list) {
+            fun add(raw: String?, priority: Int) {
+                if (raw.isNullOrBlank()) return
+                val norm = normalizeName(raw)
+                if (norm.length < 2) return
+                val dedupe = norm + "|" + meta.speciesId
+                if (!seen.add(dedupe)) return
+                keys.add(MatchKey(norm, meta, priority, norm.any { it in '\uAC00'..'\uD7A3' }))
+            }
+            val fullPriority = if (meta.defaultForm) 0 else meta.baseAliasPriority
+            add(meta.ko, fullPriority)
+            add(meta.baseKo, meta.baseAliasPriority + (if (meta.defaultForm) 0 else 1))
+            add(meta.en, fullPriority)
+            val enBase = meta.en.substringBefore(" (")
+            add(enBase, fullPriority)
+            add(meta.speciesId.replace('_', ' '), fullPriority)
+            for (alias in meta.aliases) add(alias, 0)
+        }
+        keys.sortWith(
+            compareByDescending<MatchKey> { it.norm.length }
+                .thenBy { it.priority }
+                .thenBy { if (it.korean) 0 else 1 }
+        )
+        matchKeys = keys
+        keysByLength = keys.groupBy { it.norm.length }
+    }
+
+    /** Loads ranking JSON (default bundle or downloaded cache). */
+    fun loadRankingsJson(json: String?, fromCache: Boolean = false) {
+        synchronized(this) {
+            loadRankingsJsonInternal(json, fromCache)
+        }
+    }
+
+    private fun loadRankingsJsonInternal(json: String?, fromCache: Boolean) {
+        if (json.isNullOrBlank()) return
+        try {
+            val root = JSONObject(json)
+            val updated = root.optString("updatedAt").ifBlank { root.optString("updated") }
+            val leaguesObj = root.optJSONObject("leagues") ?: return
+            val map = HashMap<String, Map<String, MetaRankInfo>>()
+            for (lg in listOf(LEAGUE_GREAT, LEAGUE_ULTRA, LEAGUE_MASTER)) {
+                val lo = leaguesObj.optJSONObject(lg) ?: continue
+                val inner = HashMap<String, MetaRankInfo>()
+                val it = lo.keys()
+                while (it.hasNext()) {
+                    val sid = it.next()
+                    val o = lo.optJSONObject(sid) ?: continue
+                    inner[sid] = MetaRankInfo(
+                        rank = o.optInt("rank"),
+                        score = o.optDouble("score", 0.0),
+                        rating = o.optInt("rating")
+                    )
+                }
+                map[lg] = inner
+            }
+            rankings = map
+            rankingsUpdated = updated.takeIf { it.isNotBlank() }
+            rankingsFromCache = fromCache
+        } catch (_: Throwable) {
+        }
+    }
+
+    fun getRanking(leagueKey: String, speciesId: String): MetaRankInfo? =
+        rankings[leagueKey]?.get(speciesId)
+
+    fun ranking(league: League, speciesId: String): MetaRankInfo? = getRanking(league.key, speciesId)
+
+    fun rankingUpdatedAtLabel(): String? = rankingsUpdated
+
+    fun raidTierFor(baseAtk: Int): String = when {
+        baseAtk >= 270 -> "S"
+        baseAtk >= 240 -> "A"
+        baseAtk >= 210 -> "B"
+        baseAtk >= 180 -> "C"
+        else -> "D"
+    }
+
+    fun tierLabel(tier: String?): String = when (tier) {
+        "S", "A", "B", "C", "D" -> "${tier}티어"
+        else -> "정보 없음"
+    }
+
+    fun tierOrder(tier: String?): Int = when (tier) {
+        "S" -> 0
+        "A" -> 1
+        "B" -> 2
+        "C" -> 3
+        "D" -> 4
+        else -> 9
+    }
+
+    // ------------------------------------------------------------ name matching
+
+    private val NOISE_WORDS = listOf("그림자", "정화된", "정화", "shadow", "purified")
+
+    private val UI_NOISE = listOf(
+        "평가", "조사", "별의모래", "별의 모래", "사탕", "공격", "방어", "체력", "포켓몬",
+        "레벨", "최대", "강화", "진화", "기술", "타입", "체중", "신장", "교환", "선물",
+        "트레이너", "배틀", "리그", "이전", "닫기"
+    )
+
+    /**
+     * Normalizes OCR text for name matching: strips gender/favorite symbols, shadow/purified
+     * words and all whitespace/punctuation (keeps letters & digits, lowercased).
+     */
+    fun normalizeName(raw: String): String {
+        var s = raw.lowercase(Locale.ROOT)
+        for (w in NOISE_WORDS) s = s.replace(w, " ")
+        val sb = StringBuilder(s.length)
+        for (ch in s) {
             if (ch.isLetterOrDigit()) sb.append(ch)
         }
         return sb.toString()
     }
 
-    private fun Char.isHangulSyllable(): Boolean = this in '\uAC00'..'\uD7A3'
+    fun findByKoreanName(name: String): PokemonMeta? {
+        ensureAutoLoaded()
+        val n = normalizeName(name)
+        if (n.isEmpty()) return null
+        val candidates = _all.filter { m ->
+            normalizeName(m.ko) == n ||
+                normalizeName(m.baseKo) == n ||
+                normalizeName(m.en) == n ||
+                m.aliases.any { normalizeName(it) == n }
+        }
+        if (candidates.isEmpty()) return null
+        return candidates.sortedWith(
+            compareBy<PokemonMeta>(
+                { if (normalizeName(it.ko) == n) 0 else 1 },
+                { it.baseAliasPriority },
+                { if (it.defaultForm) 0 else 1 },
+                { if (it.shadow) 1 else 0 },
+                { it.dex }
+            )
+        ).first()
+    }
 
     /** Finds a Pokémon in the local database by Korean or English name inside OCR text. */
     fun findByName(ocrText: String): PokemonMeta? {
         if (ocrText.isBlank()) return null
-        val compactText = compact(ocrText)
-        if (compactText.isEmpty()) return null
-        for (key in matchKeys) {
-            if (compactText.contains(key.normalized)) return key.meta
-        }
-        return null
+        ensureAutoLoaded()
+        return findByNameLines(ocrText.split('\n'))
     }
 
-    fun findByKoreanName(name: String): PokemonMeta? =
-        all.firstOrNull { it.ko == name || it.ko.replace(" ", "") == name.replace(" ", "") }
+    /**
+     * Line-based OCR matching: exact match first, then substring match, then fuzzy Levenshtein
+     * matching against all Korean/English names (and aliases).
+     */
+    fun findByNameLines(rawLines: List<String>): PokemonMeta? {
+        if (_all.isEmpty()) ensureAutoLoaded()
+        if (_all.isEmpty()) return null
+        val normLines = ArrayList<String>()
+        for (line in rawLines) {
+            val t = line.trim()
+            if (t.isEmpty()) continue
+            val n = normalizeName(t)
+            if (n.length >= 2) normLines.add(n)
+        }
+        if (normLines.isEmpty()) return null
+
+        // Pass 1: exact full-line match.
+        var best: MatchKey? = null
+        for (norm in normLines) {
+            for (key in matchKeys) {
+                if (key.norm.length < norm.length) break
+                if (key.norm.length == norm.length && key.norm == norm) {
+                    if (best == null || key.priority < best.priority ||
+                        (key.priority == best.priority && key.korean && !best.korean)
+                    ) {
+                        best = key
+                    }
+                    break
+                }
+            }
+        }
+        best?.let { return it.meta }
+
+        // Pass 2: substring match (e.g. "CP3456망나뇽" or "망나뇽 수컷").
+        best = null
+        for (norm in normLines) {
+            for (key in matchKeys) {
+                if (best != null && key.norm.length < best.norm.length) break
+                if (norm.contains(key.norm)) {
+                    if (best == null || key.norm.length > best.norm.length ||
+                        (key.norm.length == best.norm.length && key.priority < best.priority) ||
+                        (key.norm.length == best.norm.length && key.priority == best.priority && key.korean && !best.korean)
+                    ) {
+                        best = key
+                    }
+                }
+            }
+        }
+        best?.let { return it.meta }
+
+        // Pass 3: fuzzy Levenshtein match (OCR typos like "망나룡").
+        var bestMeta: PokemonMeta? = null
+        var bestDist = Int.MAX_VALUE
+        var bestLen = -1
+        var bestPriority = Int.MAX_VALUE
+        var bestKorean = false
+        for (norm in normLines) {
+            if (norm.any { it.isDigit() }) continue
+            if (norm.length < 3 || norm.length > 24) continue
+            if (UI_NOISE.any { norm.contains(normalizeName(it)) }) continue
+            val minLen = maxOf(2, norm.length - 2)
+            val maxLen = norm.length + 2
+            for (len in minLen..maxLen) {
+                val bucket = keysByLength[len] ?: continue
+                for (key in bucket) {
+                    if (key.norm.length < 3) continue
+                    val maxDist = when {
+                        key.norm.length <= 4 && norm.length <= 4 -> 1
+                        key.norm.length <= 5 && norm.length <= 5 -> 1
+                        else -> 2
+                    }
+                    val dist = levenshtein(norm, key.norm, maxDist)
+                    if (dist > maxDist) continue
+                    val better = when {
+                        dist < bestDist -> true
+                        dist > bestDist -> false
+                        key.norm.length > bestLen -> true
+                        key.norm.length < bestLen -> false
+                        key.priority < bestPriority -> true
+                        key.priority > bestPriority -> false
+                        key.korean && !bestKorean -> true
+                        else -> false
+                    }
+                    if (better) {
+                        bestDist = dist
+                        bestLen = key.norm.length
+                        bestPriority = key.priority
+                        bestKorean = key.korean
+                        bestMeta = key.meta
+                    }
+                }
+            }
+        }
+        return bestMeta
+    }
+
+    private fun levenshtein(a: String, b: String, max: Int): Int {
+        if (Math.abs(a.length - b.length) > max) return max + 1
+        var prev = IntArray(b.length + 1) { it }
+        var cur = IntArray(b.length + 1)
+        for (i in 1..a.length) {
+            cur[0] = i
+            var rowMin = cur[0]
+            val ca = a[i - 1]
+            for (j in 1..b.length) {
+                val cost = if (ca == b[j - 1]) 0 else 1
+                cur[j] = minOf(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + cost)
+                if (cur[j] < rowMin) rowMin = cur[j]
+            }
+            if (rowMin > max) return max + 1
+            val tmp = prev
+            prev = cur
+            cur = tmp
+        }
+        return prev[b.length]
+    }
+
+    /** Searchable name picker results. Blank query returns default forms ordered by Pokédex number. */
+    fun search(query: String, limit: Int = 80): List<PokemonMeta> {
+        ensureAutoLoaded()
+        val q = normalizeName(query)
+        if (q.isEmpty()) {
+            return _all.filter { it.defaultForm && !it.shadow }
+                .sortedWith(compareBy({ it.dex }, { if (it.mega) 1 else 0 }, { it.ko }))
+                .take(limit)
+        }
+        val scored = ArrayList<Pair<Int, PokemonMeta>>()
+        for (m in _all) {
+            if (m.shadow) continue
+            var best = Int.MAX_VALUE
+            val keys = ArrayList<String>(4)
+            keys.add(m.ko)
+            keys.add(m.baseKo)
+            keys.add(m.en)
+            keys.addAll(m.aliases)
+            for (k in keys) {
+                val n = normalizeName(k)
+                if (n.isEmpty()) continue
+                val sc = when {
+                    n == q -> 0
+                    n.startsWith(q) -> 1
+                    n.contains(q) -> 2
+                    q.length >= 3 && n.length <= q.length + 2 && levenshtein(q, n, 1) <= 1 -> 3
+                    else -> -1
+                }
+                if (sc in 0 until best) best = sc
+            }
+            if (best != Int.MAX_VALUE) scored.add(best to m)
+        }
+        return scored.sortedWith(
+            compareBy<Pair<Int, PokemonMeta>>(
+                { it.first },
+                { if (it.second.defaultForm) 0 else 1 },
+                { if (it.second.mega) 1 else 0 },
+                { it.second.baseAliasPriority },
+                { it.second.dex },
+                { it.second.ko }
+            )
+        ).map { it.second }.take(limit)
+    }
+
+    // ------------------------------------------------------------ evolutions
+
+    /**
+     * Scanned species + all evolution descendants (BFS through PvPoke family.evolutions) +
+     * Mega/Primal forms of any of those species. The scanned species always comes first.
+     */
+    fun evolutionCandidates(meta: PokemonMeta): List<PokemonMeta> {
+        ensureAutoLoaded()
+        val result = LinkedHashMap<String, PokemonMeta>()
+        result[meta.speciesId] = meta
+        val queue = ArrayDeque<PokemonMeta>()
+        queue.add(meta)
+        while (queue.isNotEmpty()) {
+            val cur = queue.removeFirst()
+            val next = ArrayList<PokemonMeta>()
+            for (evoId in cur.evolutions) {
+                byId[evoId]?.let { next.add(it) }
+            }
+            // Some families are linked by parent -> child only.
+            byParent[cur.speciesId]?.forEach { child ->
+                if (!child.shadow && !child.mega) next.add(child)
+            }
+            for (n in next) {
+                if (n.shadow) continue
+                if (result.putIfAbsent(n.speciesId, n) == null) queue.add(n)
+            }
+        }
+        // Add Mega/Primal forms for collected non-mega species.
+        val baseList = result.values.toList()
+        for (b in baseList) {
+            val sameDex = byDex[b.dex] ?: continue
+            for (f in sameDex) {
+                if (f.shadow) continue
+                if (f.mega && f.speciesId.startsWith(b.speciesId + "_")) {
+                    result.putIfAbsent(f.speciesId, f)
+                }
+            }
+        }
+        return result.values.toList()
+    }
 }
 
 /** Final recommendation type shown on the floating result card. */
@@ -616,7 +563,11 @@ data class Evaluation(
     val reason: String,
     val tierLine: String?,
     val type: RecommendationType,
-    val metaFound: Boolean
+    val metaFound: Boolean,
+    val great: LeagueStat? = null,
+    val ultra: LeagueStat? = null,
+    val master: LeagueStat? = null,
+    val candidates: List<CandidateResult> = emptyList()
 ) {
     val ivPercentText: String
         get() = String.format(Locale.US, "%.1f%%", ivPercent)
@@ -630,17 +581,57 @@ object PokemonEvaluator {
     const val HEADLINE_TRANSFER = "🔄 사탕 / 교환 / 박사행 추천"
 
     private val TOP_TIERS = setOf("S", "A")
-    private val DECENT_TIERS = setOf("B", "C")
 
     fun tierLabel(tier: String): String = when (tier) {
         "S", "A", "B", "C", "D" -> "${tier}티어"
         else -> "없음"
     }
 
+    private fun leagueStatFor(meta: PokemonMeta, league: League, atk: Int, def: Int, sta: Int, ivPercent: Double): LeagueStat {
+        val rank = if (league.cpCap != null) {
+            IvRankCalculator.rankForCap(meta, atk, def, sta, league.cpCap)
+        } else {
+            null
+        }
+        return LeagueStat(
+            league = league,
+            meta = meta,
+            ivRank = rank,
+            metaRank = PokemonDatabase.ranking(league, meta.speciesId),
+            ivPercent = ivPercent
+        )
+    }
+
+    private fun pickBest(candidates: List<CandidateResult>, league: League): LeagueStat? {
+        if (candidates.isEmpty()) return null
+        val stats = candidates.map {
+            when (league) {
+                League.GREAT -> it.great
+                League.ULTRA -> it.ultra
+                League.MASTER -> it.master
+            }
+        }
+        // Prefer species that actually have PvPoke meta ranking data, sorted by tier -> rank.
+        val ranked = stats.filter { it.metaRank != null }
+        if (ranked.isNotEmpty()) {
+            return ranked.sortedWith(
+                compareBy<LeagueStat>(
+                    { PokemonDatabase.tierOrder(it.metaTier) },
+                    { it.metaRank!!.rank },
+                    { -(it.rankPercent ?: -1.0) }
+                )
+            ).first()
+        }
+        // No meta ranking data: highest IV rank percent (or scanned species).
+        return stats.sortedWith(
+            compareByDescending<LeagueStat> { it.rankPercent ?: -1.0 }
+                .thenBy { it.meta.baseAliasPriority }
+        ).first()
+    }
+
     /**
-     * Evaluates IV spread against raid / Master League / Great League / Ultra League
-     * suitability using the local meta database (when the Pokémon is known) and
-     * generic IV heuristics otherwise.
+     * Evaluates IV spread against Great/Ultra/Master leagues (exact stat product rank +
+     * PvPoke meta rank/tier) including evolution candidates.
      */
     fun evaluate(meta: PokemonMeta?, atkIn: Int, defIn: Int, staIn: Int): Evaluation {
         val atk = atkIn.coerceIn(0, 15)
@@ -649,81 +640,103 @@ object PokemonEvaluator {
         val total = atk + def + sta
         val percent = total / 45.0 * 100.0
         val pctText = String.format(Locale.US, "%.1f%%", percent)
-        val metaFound = meta != null
-        val tierLine = meta?.let {
-            "레이드 ${tierLabel(it.raidTier)} · 슈퍼 ${tierLabel(it.greatTier)} · 하이퍼 ${tierLabel(it.ultraTier)} · 마스터 ${tierLabel(it.masterTier)}"
+
+        if (meta == null) {
+            return evaluateUnknown(atk, def, sta, total, percent, pctText)
         }
 
-        val raidTop = meta != null && meta.raidTier in TOP_TIERS
-        val masterTop = meta != null && meta.masterTier in TOP_TIERS
-        val greatTop = meta != null && meta.greatTier in TOP_TIERS
-        val ultraTop = meta != null && meta.ultraTier in TOP_TIERS
+        val candidates = PokemonDatabase.evolutionCandidates(meta).map { c ->
+            CandidateResult(
+                meta = c,
+                great = leagueStatFor(c, League.GREAT, atk, def, sta, percent),
+                ultra = leagueStatFor(c, League.ULTRA, atk, def, sta, percent),
+                master = leagueStatFor(c, League.MASTER, atk, def, sta, percent)
+            )
+        }
+        val great = pickBest(candidates, League.GREAT)
+        val ultra = pickBest(candidates, League.ULTRA)
+        val master = pickBest(candidates, League.MASTER)
+
+        val bestGreat = great!!
+        val bestUltra = ultra!!
+        val bestMaster = master!!
+        val greatTier = bestGreat.metaTier
+        val ultraTier = bestUltra.metaTier
+        val masterTier = bestMaster.metaTier
+        val raidTier = PokemonDatabase.raidTierFor(bestMaster.meta.baseAtk)
+
+        val tierLine = buildString {
+            append("레이드 ${tierLabel(raidTier)}")
+            append(" · 슈퍼 ${tierLabel(greatTier ?: "-")}")
+            append(" · 하이퍼 ${tierLabel(ultraTier ?: "-")}")
+            append(" · 마스터 ${tierLabel(masterTier ?: "-")}")
+        }
+
+        val raidTop = raidTier in TOP_TIERS
+        val masterTop = masterTier in TOP_TIERS
+        val greatTop = greatTier in TOP_TIERS
+        val ultraTop = ultraTier in TOP_TIERS
         val pvpTop = greatTop || ultraTop
 
         val pvpTierBest = buildList {
-            if (greatTop && meta != null) add("슈퍼리그 ${tierLabel(meta.greatTier)}")
-            if (ultraTop && meta != null) add("하이퍼리그 ${tierLabel(meta.ultraTier)}")
+            if (greatTop) add("슈퍼리그 ${tierLabel(greatTier!!)}")
+            if (ultraTop) add("하이퍼리그 ${tierLabel(ultraTier!!)}")
         }.joinToString(" · ")
+
+        fun evolvedSuffix(stat: LeagueStat): String =
+            if (stat.meta.speciesId != meta.speciesId) " (진화 후 ${stat.meta.ko})" else ""
 
         val lowAttack = atk <= 5
         val strongBulk = def >= 12 && sta >= 12
-        // PvP wants low Attack (so the CP cap allows a higher level) and high Def/HP.
         val pvpSpread = (lowAttack && def + sta >= 22) || (atk <= 8 && strongBulk)
         val raidSpread = total >= 37 || (atk >= 13 && total >= 33)
         val masterSpread = atk >= 13 && def >= 12 && sta >= 12
 
-        fun result(
-            headline: String,
-            reason: String,
-            type: RecommendationType
-        ) = Evaluation(
-            atk = atk,
-            def = def,
-            sta = sta,
-            ivTotal = total,
-            ivPercent = percent,
-            headline = headline,
-            reason = reason,
-            tierLine = tierLine,
-            type = type,
-            metaFound = metaFound
+        fun result(headline: String, reason: String, type: RecommendationType) = Evaluation(
+            atk = atk, def = def, sta = sta,
+            ivTotal = total, ivPercent = percent,
+            headline = headline, reason = reason, tierLine = tierLine,
+            type = type, metaFound = true,
+            great = bestGreat, ultra = bestUltra, master = bestMaster,
+            candidates = candidates
         )
 
-        // 1) 100% (15/15/15)
+        // 1) 100%
         if (total == 45) {
             val reason = when {
-                meta != null && (raidTop || masterTop) -> {
+                raidTop || masterTop -> {
                     val parts = buildList {
-                        if (raidTop) add("레이드 ${tierLabel(meta.raidTier)}")
-                        if (masterTop) add("마스터리그 ${tierLabel(meta.masterTier)}")
+                        if (raidTop) add("레이드 ${tierLabel(raidTier)}")
+                        if (masterTop) add("마스터리그 ${tierLabel(masterTier!!)}")
                     }.joinToString(" · ")
-                    "100% 개체! $parts · 최우선 강화 추천!"
+                    "100% 개체! $parts${evolvedSuffix(bestMaster)} · 최우선 강화 추천!"
                 }
-                meta != null && pvpTop -> "100% 개체! ${pvpTierBest}에서도 최상급이라 소중히 보관 추천!"
+                pvpTop -> "100% 개체! ${pvpTierBest}에서도 최상급이라 소중히 보관 추천!"
                 else -> "100% 개체값! 희소한 완벽 개체라 소중히 보관하세요."
             }
             return result(HEADLINE_PERFECT, reason, RecommendationType.PERFECT)
         }
 
-        // 2) Pokémon with a known PvP meta tier + low-attack/high-bulk spread
-        if (meta != null && pvpTop && pvpSpread && !(masterTop && masterSpread)) {
-            val reason = "$pvpTierBest · 저공고방체($atk/$def/$sta) 배틀용 개체!"
+        // 2) Top PvP meta (Great/Ultra, including evolutions) + low attack / high bulk spread
+        if (pvpTop && pvpSpread && !(masterTop && masterSpread)) {
+            val target = if (greatTop && !ultraTop) bestGreat else if (ultraTop && !greatTop) bestUltra else bestGreat
+            val reason = "$pvpTierBest · 저공고방체($atk/$def/$sta) 배틀용 개체!${evolvedSuffix(target)}"
             return result(HEADLINE_PVP, reason, RecommendationType.PVP)
         }
 
-        // 3) Raid / Master League candidate from the meta database
-        if (meta != null && (raidTop || masterTop)) {
+        // 3) Raid / Master League candidate
+        if (raidTop || masterTop) {
             val raidOk = raidSpread ||
                 (raidTop && total >= 30 && atk >= 10) ||
                 (masterTop && total >= 33)
             if (raidOk) {
                 val parts = buildList {
-                    if (raidTop) add("레이드 ${tierLabel(meta.raidTier)}")
-                    if (masterTop) add("마스터리그 ${tierLabel(meta.masterTier)}")
+                    if (raidTop) add("레이드 ${tierLabel(raidTier)}")
+                    if (masterTop) add("마스터리그 ${tierLabel(masterTier!!)}")
                 }.joinToString(" · ")
                 val tail = when {
-                    atk >= 13 && total >= 37 -> "공${atk} 고개체라 강화 추천!"
-                    atk >= 10 -> "공${atk} 준수한 개체라 레이드 딜러로 추천!"
+                    atk >= 13 && total >= 37 -> "공${atk} 고개체라 강화 추천!${evolvedSuffix(bestMaster)}"
+                    atk >= 10 -> "공${atk} 준수한 개체라 레이드 딜러로 추천!${evolvedSuffix(bestMaster)}"
                     else -> "개체값 ${total}/45로 충분히 활용 가능!"
                 }
                 return result(HEADLINE_RAID, "$parts · $tail", RecommendationType.RAID_MASTER)
@@ -731,40 +744,42 @@ object PokemonEvaluator {
         }
 
         // 4) Known Pokémon outside the top tiers
-        if (meta != null) {
-            val decentRaid = meta.raidTier == "B" && total >= 37
-            val decentMaster = meta.masterTier == "B" && masterSpread && total >= 37
-            if (decentRaid || decentMaster) {
-                val reason = if (decentRaid) {
-                    "레이드 B티어 · 고개체($total/45)라 서브 딜러로 활용 가능!"
-                } else {
-                    "마스터리그 B티어 · 고개체($atk/$def/$sta)로 활용 가능!"
-                }
-                return result(HEADLINE_RAID, reason, RecommendationType.RAID_MASTER)
-            }
-            val decentPvp = (meta.greatTier in DECENT_TIERS || meta.ultraTier in DECENT_TIERS) &&
-                pvpSpread && total >= 24
-            if (decentPvp) {
-                val league = if (meta.ultraTier in DECENT_TIERS || ultraTop) {
-                    "하이퍼리그 ${tierLabel(meta.ultraTier)}"
-                } else {
-                    "슈퍼리그 ${tierLabel(meta.greatTier)}"
-                }
-                val reason = "$league · 저공고방체($atk/$def/$sta) 배틀용으로 쓸 만해요!"
-                return result(HEADLINE_PVP, reason, RecommendationType.PVP)
-            }
-            val reason = if (total >= 30) {
-                "개체값 $total/45($pctText) · 레이드·배틀리그 티어가 낮아 교환·사탕 정리 추천"
+        val decentRaid = raidTier == "B" && total >= 37
+        val decentMaster = masterTier == "B" && masterSpread && total >= 37
+        if (decentRaid || decentMaster) {
+            val reason = if (decentRaid) {
+                "레이드 B티어 · 고개체($total/45)라 서브 딜러로 활용 가능!"
             } else {
-                "개체값 $total/45($pctText) · 활용도가 낮아 사탕·박사행 추천"
+                "마스터리그 B티어 · 고개체($atk/$def/$sta)로 활용 가능!"
             }
-            return result(HEADLINE_TRANSFER, reason, RecommendationType.TRANSFER)
+            return result(HEADLINE_RAID, reason, RecommendationType.RAID_MASTER)
         }
+        val reason = if (total >= 30) {
+            "개체값 $total/45($pctText) · 레이드·배틀리그 티어가 낮아 교환·사탕 정리 추천"
+        } else {
+            "개체값 $total/45($pctText) · 활용도가 낮아 사탕·박사행 추천"
+        }
+        return result(HEADLINE_TRANSFER, reason, RecommendationType.TRANSFER)
+    }
 
-        // 5) Not in the local database -> generic IV heuristics
+    private fun evaluateUnknown(
+        atk: Int, def: Int, sta: Int, total: Int, percent: Double, pctText: String
+    ): Evaluation {
+        fun result(headline: String, reason: String, type: RecommendationType) = Evaluation(
+            atk = atk, def = def, sta = sta,
+            ivTotal = total, ivPercent = percent,
+            headline = headline, reason = reason, tierLine = null,
+            type = type, metaFound = false
+        )
+        val lowAttack = atk <= 5
+        val strongBulk = def >= 12 && sta >= 12
+        val pvpSpread = (lowAttack && def + sta >= 22) || (atk <= 8 && strongBulk)
+        val raidSpread = total >= 37 || (atk >= 13 && total >= 33)
+        if (total == 45) {
+            return result(HEADLINE_PERFECT, "100% 개체값! 희소한 완벽 개체라 소중히 보관하세요.", RecommendationType.PERFECT)
+        }
         if (lowAttack && def + sta >= 22 && total >= 24) {
-            val reason = "저공고방체($atk/$def/$sta) · 슈퍼·하이퍼리그 배틀용 후보!"
-            return result(HEADLINE_PVP, reason, RecommendationType.PVP)
+            return result(HEADLINE_PVP, "저공고방체($atk/$def/$sta) · 슈퍼·하이퍼리그 배틀용 후보!", RecommendationType.PVP)
         }
         if (raidSpread) {
             val reason = if (atk >= 13) {
@@ -775,8 +790,7 @@ object PokemonEvaluator {
             return result(HEADLINE_RAID, reason, RecommendationType.RAID_MASTER)
         }
         if (pvpSpread) {
-            val reason = "저공고방체($atk/$def/$sta) · 슈퍼·하이퍼리그 배틀용 후보!"
-            return result(HEADLINE_PVP, reason, RecommendationType.PVP)
+            return result(HEADLINE_PVP, "저공고방체($atk/$def/$sta) · 슈퍼·하이퍼리그 배틀용 후보!", RecommendationType.PVP)
         }
         val reason = if (total >= 30) {
             "개체값 $total/45($pctText) · 레이드 주력으로는 아쉬워 교환·사탕 추천"

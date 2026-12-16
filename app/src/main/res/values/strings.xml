@@ -1,11 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">포고 개체값 도우미</string>
-    <string name="app_subtitle">포켓몬 GO ‘평가하기’ 화면을 읽어 개체값과 육성 추천을 알려드려요.</string>
+    <string name="app_subtitle">포켓몬 GO ‘평가하기’ 화면을 읽어 개체값·리그 순위·진화 후보까지 알려드려요.</string>
 
     <string name="title_status">진행 상태</string>
     <string name="title_steps">사용 방법</string>
     <string name="title_tips">알아두세요</string>
+    <string name="title_ranking">PvPoke 순위 데이터</string>
 
     <string name="status_overlay_granted">① 다른 앱 위에 표시 권한: 허용됨 ✅</string>
     <string name="status_overlay_denied">① 다른 앱 위에 표시 권한: 필요 ❌</string>
@@ -15,18 +16,22 @@
     <string name="step_1">1) ‘다른 앱 위에 표시’ 권한을 허용하세요.</string>
     <string name="step_2">2) ‘화면 캡처 허용 후 오버레이 시작’을 누르고, 나타나는 화면 캡처 동의 창에서 ‘지금 시작’을 선택하세요.</string>
     <string name="step_3">3) 포켓몬 GO에서 포켓몬의 ‘평가하기(조사한다)’ 화면을 띄운 뒤, 화면의 플로팅 버튼(IV)을 탭하세요.</string>
-    <string name="step_4">4) 결과 카드가 뜨면 공격 · 방어 · 체력 막대가 자동 인식됩니다. 값이 조금 다르면 카드의 − / + 버튼으로 바로잡으면 추천이 즉시 다시 계산됩니다.</string>
+    <string name="step_4">4) 결과 카드에서 슈퍼·하이퍼·마스터리그 순위와 진화 후보를 확인하세요. 값이 다르면 − / + 로 보정하고, 이름이 다르면 ‘✏️ 이름 변경’을 누르면 됩니다.</string>
+    <string name="step_5">5) 카드의 ‘📋 기록/비교’로 저장된 기록을 비교할 수 있어요. 오버레이를 끄려면 IV 버튼을 길게 누르거나 카드의 ‘오버레이 끄기’를 누르세요.</string>
 
     <string name="btn_grant_overlay">1. 다른 앱 위에 표시 권한 허용</string>
     <string name="btn_start_overlay">2. 화면 캡처 허용 후 오버레이 시작</string>
     <string name="btn_stop_overlay">오버레이 중지</string>
 
-    <string name="tip_body">• Android 14 이상에서는 화면 캡처 권한을 매번 새로 허용해야 합니다.\n• 분석은 기기 안에서만 이루어지며 화면 이미지는 어디에도 전송·저장되지 않습니다.\n• IV 버튼을 누르면 잠시 버튼과 결과 카드가 화면 캡처에서 빠지도록 숨겨진 뒤 다시 나타납니다.\n• 포켓몬 목록에 없는 포켓몬은 개체값(IV) 비율만으로 일반 추천을 제공합니다.\n• 이 앱은 Niantic · Scopely · The Pokémon Company와 관련 없는 비공식 도우미 앱입니다. 게임 이용 약관을 지켜 사용하세요.</string>
+    <string name="tip_body">• Android 14 이상에서는 화면 캡처 권한을 매번 새로 허용해야 합니다.\n• 분석은 기기 안에서만 이루어지며 화면 이미지는 어디에도 전송·저장되지 않습니다.\n• IV 버튼을 짧게 누르면 분석, 길게 누르면 오버레이 종료예요.\n• PvPoke 순위 데이터는 24시간마다 자동으로 업데이트되며, 오프라인이면 기본 내장 데이터를 사용합니다.\n• 이 앱은 Niantic · Scopely · The Pokémon Company와 관련 없는 비공식 도우미 앱입니다. 게임 이용 약관을 지켜 사용하세요.</string>
 
     <string name="toast_need_overlay_permission">먼저 ‘다른 앱 위에 표시’ 권한을 허용해 주세요.</string>
     <string name="toast_capture_denied">화면 캡처 권한이 허용되지 않았습니다.</string>
     <string name="toast_service_started">오버레이를 시작했습니다. 포켓몬 GO의 평가하기 화면에서 IV 버튼을 탭하세요.</string>
     <string name="toast_service_stopped">오버레이를 중지했습니다.</string>
+    <string name="toast_overlay_stopped">오버레이를 종료했어요</string>
+    <string name="toast_name_changed">이름을 변경했어요</string>
+    <string name="toast_history_deleted">기록을 삭제했어요</string>
 
     <string name="notification_channel_name">오버레이 실행 중</string>
     <string name="notification_channel_desc">포고 개체값 도우미가 화면을 분석하는 동안 표시되는 알림입니다.</string>
@@ -42,11 +47,46 @@
     <string name="label_defense">방어</string>
     <string name="label_stamina">체력</string>
     <string name="btn_reanalyze">🔄 다시 분석</string>
+    <string name="btn_edit_name">✏️ 이름 변경</string>
+    <string name="btn_history">📋 기록/비교</string>
+    <string name="btn_overlay_off">오버레이 끄기</string>
     <string name="btn_close">닫기</string>
     <string name="btn_close_x">✕</string>
     <string name="card_capture_failed">화면을 캡처하지 못했어요. 다시 시도해 주세요.</string>
     <string name="card_bars_low_confidence">막대 인식이 불확실해요. − / + 로 보정해 주세요.</string>
     <string name="card_bars_ok">막대 자동 인식 완료 · 값이 다르면 − / + 로 보정</string>
-    <string name="card_unknown_meta">목록에 없는 포켓몬이라 개체값 기준으로만 평가했어요.</string>
+    <string name="card_unknown_meta">목록에 없는 포켓몬이라 개체값 기준으로만 평가했어요. ‘✏️ 이름 변경’으로 종을 선택할 수 있어요.</string>
     <string name="card_ocr_failed">글자 인식에 실패했어요. 이름과 CP를 직접 확인해 주세요.</string>
+
+    <string name="picker_title">✏️ 포켓몬 이름 변경</string>
+    <string name="picker_hint">이름 검색 (한국어 / English)</string>
+    <string name="picker_default_hint">이름을 입력하면 목록이 필터링됩니다. 이름을 누르면 바로 다시 계산돼요.</string>
+    <string name="picker_empty">검색 결과가 없어요</string>
+    <string name="picker_close">닫기</string>
+
+    <string name="tab_overlay">오버레이</string>
+    <string name="tab_history">기록 · 비교</string>
+    <string name="history_search_hint">🔍 이름으로 검색 (한/영)</string>
+    <string name="history_sort_recent">최신순</string>
+    <string name="history_sort_iv">개체값%</string>
+    <string name="history_sort_great">슈퍼리그 순위</string>
+    <string name="history_sort_ultra">하이퍼리그 순위</string>
+    <string name="history_empty">아직 저장된 기록이 없어요.\n평가하기 화면을 분석하면 자동으로 저장돼요.</string>
+    <string name="history_delete">🗑</string>
+    <string name="history_delete_desc">기록 삭제</string>
+    <string name="history_summary">기록 %1$d개 · 선택 %2$d마리</string>
+    <string name="btn_compare">선택 비교 (%1$d마리)</string>
+    <string name="compare_title">선택 비교 (%1$d마리)</string>
+    <string name="compare_close">닫기</string>
+    <string name="compare_no_selection">비교할 기록을 2개 이상 선택해 주세요.</string>
+
+    <string name="ranking_status_none">순위 데이터 없음</string>
+    <string name="ranking_status_default">기본 내장</string>
+    <string name="ranking_status_cache">자동 업데이트됨</string>
+    <string name="ranking_status_line">기준: %1$s (%2$s)</string>
+    <string name="ranking_status_never">아직 업데이트 기록 없음</string>
+    <string name="btn_update_ranking">순위 데이터 지금 업데이트</string>
+    <string name="btn_updating_ranking">순위 데이터 업데이트 중…</string>
+    <string name="toast_ranking_updated">순위 데이터를 업데이트했어요</string>
+    <string name="toast_ranking_failed">업데이트 실패 — 기존 순위 데이터를 사용해요</string>
 </resources>
