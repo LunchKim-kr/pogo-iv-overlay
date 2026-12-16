@@ -1,0 +1,59 @@
+name: Build Debug APK
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build debug APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Set up Gradle 8.7
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Run unit tests
+        run: gradle testDebugUnitTest
+
+      - name: Build debug APK
+        run: gradle assembleDebug
+
+      - name: Upload debug APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: pogo-iv-overlay-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+
+      - name: Create or update GitHub Release latest-build
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest-build
+          name: "포고 개체값 도우미 - 최신 debug APK"
+          body: |
+            포켓몬 GO 개체값 & 육성 추천 오버레이 헬퍼의 자동 빌드 debug APK입니다.
+
+            - 커밋: `${{ github.sha }}`
+            - 다운로드: 아래 Assets의 `app-debug.apk`
+            - 설치: Android 8.0(API 26) 이상 기기에서 "알 수 없는 앱 설치"를 허용한 뒤 APK를 여세요.
+
+            ※ 비공식 도우미 앱이며 Niantic / Scopely / The Pokémon Company와 관련이 없습니다.
+          files: app/build/outputs/apk/debug/app-debug.apk
+          overwrite_files: true
+          make_latest: true
