@@ -356,7 +356,7 @@ JSON **배열**, 원소 **1,754개**. 모든 원소가 아래 키를 전부 갖�
 | 값 | 방법 | 규칙 |
 | --- | --- | --- |
 | CP | `parseCp()` | `CP[:.]?` 정규식 → 느슨한 정규식 → 상단 24% 이내 줄의 첫 숫자. `O/o→0`, `l/I→1` 보정, **10~6500**만 인정, 날짜/시각 패턴 제외 |
-| 타입 | `parseTypes()` → `VisualFeatureDetector.typesInLines()` | 화면 세로 **38%~62%** 줄 우선, 실패 시 `/`,`|`,`·` 포함 줄. 줄 전체가 타입 이름 1~2개일 때만 인정 |
+| 타입 | `parseTypes()` → `VisualFeatureDetector.typesInLines()` | 화면 세로 **38%~62%** 줄 우선, 실패 시 슬래시·파이프·가운뎃점이 든 줄을 보조로 사용. 줄 전체가 타입 이름 1~2개일 때만 인정 |
 | 지역폼 단서 | `VisualFeatureDetector.regionFormIn()` | `알로라/가라르/히스이/팔데아`(+영문) |
 | 키 | `ShowcaseCalculator.parseHeight()` | `0.85m`, `0,85 m`, `미터` 등, 0.1~20.0 |
 | 몸무게 | `parseWeight()` | `12.34kg` 등, 0.1~999.9 |
@@ -436,7 +436,7 @@ JSON **배열**, 원소 **1,754개**. 모든 원소가 아래 키를 전부 갖�
 | --- | --- | --- |
 | 1 | `total == 45` | `PERFECT` — `✨ 100% / 고개체 보관` |
 | 2 | `pvpTop`(슈퍼/하이퍼 중 **티어+개체값 순위** 모두 통과) **이고** `pvpSpread`(저공고방체) **이고** `!(masterTop && masterSpread)` | `PVP` — `⚔️ 배틀리그 유망주` |
-| 3 | `raidTop || masterTop` 이고 레이드 스프레드 조건 | `RAID_MASTER` — `🌟 보관 추천` |
+| 3 | `raidTop` 또는 `masterTop` 이고 레이드 스프레드 조건 | `RAID_MASTER` — `🌟 보관 추천` |
 | 4 | 기준을 S/A로 올렸을 때 B티어 + 고개체(서브 딜러) | `RAID_MASTER`(사유 문구만 다름) |
 | 5 | 그 외 | `TRANSFER` — `🔄 사탕 / 교환 / 박사행 추천` |
 
