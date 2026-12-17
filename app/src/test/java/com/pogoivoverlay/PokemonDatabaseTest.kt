@@ -74,6 +74,55 @@ class PokemonDatabaseTest {
     }
 
     @Test
+    fun everySpeciesHasBaseHeightAndWeight() {
+        val all = PokemonDatabase.all
+        assertTrue("모든 종에 기준 키가 있어야 한다", all.all { it.baseHeightM > 0.0 })
+        assertTrue("모든 종에 기준 몸무게가 있어야 한다", all.all { it.baseWeightKg > 0.0 })
+        assertEquals(0.7, all.first { it.speciesId == "bulbasaur" }.baseHeightM, 0.0001)
+        assertEquals(6.9, all.first { it.speciesId == "bulbasaur" }.baseWeightKg, 0.0001)
+        assertEquals(2.1, all.first { it.speciesId == "snorlax" }.baseHeightM, 0.0001)
+        assertEquals(460.0, all.first { it.speciesId == "snorlax" }.baseWeightKg, 0.0001)
+        assertEquals(0.6, all.first { it.speciesId == "vulpix_alolan" }.baseHeightM, 0.0001)
+        assertEquals(9.9, all.first { it.speciesId == "vulpix_alolan" }.baseWeightKg, 0.0001)
+        assertEquals(14.5, all.first { it.speciesId == "wailord" }.baseHeightM, 0.0001)
+    }
+
+    @Test
+    fun formLabelsAreReadFromNames() {
+        assertEquals("일반", PokemonDatabase.findByKoreanName("식스테일")!!.formLabel)
+        assertEquals("알로라", PokemonDatabase.findByKoreanName("알로라 식스테일")!!.formLabel)
+        assertEquals("가라르", PokemonDatabase.findByKoreanName("가라르 나옹")!!.formLabel)
+        assertEquals("메가", PokemonDatabase.findByKoreanName("메가 리자몽 X")!!.formLabel)
+        val shadow = PokemonDatabase.all.first { it.speciesId == "dragonite_shadow" }
+        assertEquals("그림자", shadow.formLabel)
+    }
+
+    @Test
+    fun formOptionsListRegionalVariantsForSameDex() {
+        val vulpix = PokemonDatabase.findByKoreanName("식스테일")!!
+        val options = PokemonDatabase.formOptions(vulpix)
+        val labels = options.map { it.formLabel }
+        assertTrue(labels.contains("일반"))
+        assertTrue(labels.contains("알로라"))
+        assertTrue(labels.contains("그림자"))
+        assertEquals("알로라", PokemonDatabase.formByLabel(vulpix, "알로라")!!.formLabel)
+        assertEquals("vulpix_alolan", PokemonDatabase.formByLabel(vulpix, "알로라")!!.speciesId)
+
+        // 지역폼이 없는 종은 하나만 나온다.
+        val dragonite = PokemonDatabase.findByKoreanName("망나뇽")!!
+        assertTrue(PokemonDatabase.formOptions(dragonite).size <= 2)
+    }
+
+    @Test
+    fun formHintUpgradesBaseNameToRegionalForm() {
+        // 게임 화면에는 '식스테일'만 보이지만 위쪽에 '알로라' 단서가 있는 경우
+        val lines = listOf("식스테일", "CP 421")
+        assertEquals("vulpix", PokemonDatabase.findByNameLines(lines)!!.speciesId)
+        assertEquals("vulpix_alolan", PokemonDatabase.findByNameLines(lines, "알로라")!!.speciesId)
+        assertEquals("vulpix", PokemonDatabase.findByNameLines(lines, "일반")!!.speciesId)
+    }
+
+    @Test
     fun searchFindsKoreanAndEnglishNames() {
         val ko = PokemonDatabase.search("망나", 20)
         assertTrue(ko.isNotEmpty())

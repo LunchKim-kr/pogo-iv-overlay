@@ -1,6 +1,7 @@
 package com.pogoivoverlay
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -75,11 +76,12 @@ class PokemonEvaluatorTest {
     }
 
     @Test
-    fun lowAttackHighBulkOnMetaMonWithoutPvpTierIsNotPvp() {
-        // Dragonite is not a Great/Ultra League pick; 0/15/15 should not be pushed as PvP.
+    fun lowAttackHighBulkOnWeakMetaMonIsNotPvpWhenTierThresholdIsStrict() {
+        // 망나뇽은 슈퍼리그 B티어(메타 #416)라 기본 기준(B)에서는 PvP 후보지만,
+        // 기준을 A티어로 올리면 더 이상 PvP로 추천하지 않는다.
         val meta = PokemonDatabase.findByKoreanName("망나뇽")
-        val e = PokemonEvaluator.evaluate(meta, 0, 15, 15)
-        assertEquals(RecommendationType.TRANSFER, e.type)
+        val strict = PokemonEvaluator.evaluate(meta, 0, 15, 15, EvaluatorConfig(minPvpMetaTier = "A"))
+        assertEquals(RecommendationType.TRANSFER, strict.type)
     }
 
     @Test
@@ -113,5 +115,113 @@ class PokemonEvaluatorTest {
         assertEquals(0, e.def)
         assertEquals(15, e.sta)
         assertEquals(30, e.ivTotal)
+    }
+
+    // ------------------------------------------------ v2.2.0: 이로치·배경·폼·기준선
+
+    @Test
+    fun shinyNeverGetsTransferRecommendationWhenProtectionOn() {
+        // 약한 개체(3/4/5)지만 이로치면 박사행 대신 보관 추천.
+        val meta = PokemonDatabase.findByKoreanName("망나뇽")
+        val plain = PokemonEvaluator.evaluate(meta, 3, 4, 5, EvaluatorConfig())
+        assertEquals(RecommendationType.TRANSFER, plain.type)
+
+        val shiny = PokemonEvaluator.evaluate(meta, 3, 4, 5, EvaluatorConfig(), isShiny = true)
+        assertEquals(RecommendationType.SHINY_BACKGROUND, shiny.type)
+        assertEquals(PokemonEvaluator.HEADLINE_SHINY_KEEP, shiny.headline)
+        assertTrue(shiny.reason.contains("박사행 대신 보관"))
+        assertTrue(shiny.reason.contains("✨ 이로치"))
+        assertTrue(shiny.isShiny)
+        assertEquals("✨ 이로치", shiny.rareBadge)
+    }
+
+    @Test
+    fun specialBackgroundAlsoBlocksTransfer() {
+        val e = PokemonEvaluator.evaluate(null, 3, 4, 5, EvaluatorConfig(), hasBackground = true)
+        assertEquals(RecommendationType.SHINY_BACKGROUND, e.type)
+        assertTrue(e.reason.contains("특별배경"))
+    }
+
+    @Test
+    fun protectionCanBeTurnedOff() {
+        val e = PokemonEvaluator.evaluate(
+            null, 3, 4, 5,
+            EvaluatorConfig(protectShinyAndBackground = false),
+            isShiny = true
+        )
+        assertEquals(RecommendationType.TRANSFER, e.type)
+        assertEquals(PokemonEvaluator.HEADLINE_TRANSFER, e.headline)
+        assertTrue(e.isShiny)
+    }
+
+    @Test
+    fun shinyOnAlreadyGoodPokemonKeepsItsRecommendation() {
+        val meta = PokemonDatabase.findByKoreanName("망나뇽")
+        val e = PokemonEvaluator.evaluate(meta, 15, 14, 13, EvaluatorConfig(), isShiny = true)
+        assertEquals(RecommendationType.RAID_MASTER, e.type)
+        assertEquals(PokemonEvaluator.HEADLINE_RAID, e.headline)
+        assertEquals("✨ 이로치", e.rareBadge)
+    }
+
+    @Test
+    fun stricterPvpTierThresholdChangesVerdict() {
+        // 망나뇽은 슈퍼리그 B티어. 기본 기준(B)에서는 저공고방체가 PvP 후보가 되고,
+        // 기준을 S로 올리면 후보에서 제외된다.
+        val meta = PokemonDatabase.findByKoreanName("망나뇽")
+        val lenient = PokemonEvaluator.evaluate(meta, 0, 15, 15, EvaluatorConfig())
+        val strict = PokemonEvaluator.evaluate(
+            meta, 0, 15, 15,
+            EvaluatorConfig(minPvpMetaTier = "S")
+        )
+        assertEquals(RecommendationType.PVP, lenient.type)
+        assertTrue(lenient.reason.contains("슈퍼리그"))
+        assertTrue(lenient.reason.contains("#100"))
+        assertEquals(RecommendationType.TRANSFER, strict.type)
+        assertTrue(strict.reason.contains("B티어 이상") || strict.reason.contains("기준"))
+    }
+
+    @Test
+    fun highIvThresholdDecidesRaidKeep() {
+        // 망나뇽 9/12/12 = 33/45(73.3%) · 레이드 A티어
+        val meta = PokemonDatabase.findByKoreanName("망나뇽")
+        val strict = PokemonEvaluator.evaluate(meta, 9, 12, 12, EvaluatorConfig())
+        assertEquals(RecommendationType.TRANSFER, strict.type)
+        assertTrue(strict.reason.contains("82%"))
+
+        val loose = PokemonEvaluator.evaluate(
+            meta, 9, 12, 12,
+            EvaluatorConfig(minHighIvPercent = 70)
+        )
+        assertEquals(RecommendationType.RAID_MASTER, loose.type)
+    }
+
+    @Test
+    fun pvpRankThresholdLimitsWeakPvpSpreads() {
+        // 마릴리 2/15/15는 슈퍼리그 개체값 순위 #31 → #50 기준은 통과, #20 기준은 탈락.
+        val azu = PokemonDatabase.findByKoreanName("마릴리")
+        val viaRank50 = PokemonEvaluator.evaluate(azu, 2, 15, 15, EvaluatorConfig(maxPvpRank = 50))
+        assertEquals(RecommendationType.PVP, viaRank50.type)
+        val viaRank20 = PokemonEvaluator.evaluate(azu, 2, 15, 15, EvaluatorConfig(maxPvpRank = 20))
+        assertEquals(RecommendationType.TRANSFER, viaRank20.type)
+
+        // 3/14/14는 순위 #164 → 기본(#100)에서는 박사행, 기준을 #200으로 넓히면 보관 추천.
+        val midDefault = PokemonEvaluator.evaluate(azu, 3, 14, 14, EvaluatorConfig())
+        val midLoose = PokemonEvaluator.evaluate(azu, 3, 14, 14, EvaluatorConfig(maxPvpRank = 200))
+        assertEquals(RecommendationType.TRANSFER, midDefault.type)
+        assertEquals(RecommendationType.PVP, midLoose.type)
+    }
+
+    @Test
+    fun evaluationCarriesFormLabel() {
+        val alolan = PokemonDatabase.findByKoreanName("알로라 나인테일")
+        val e = PokemonEvaluator.evaluate(alolan, 2, 15, 15, EvaluatorConfig())
+        assertEquals("알로라", e.formLabel)
+    }
+
+    @Test
+    fun unknownPokemonStillRespectsShinyProtection() {
+        val e = PokemonEvaluator.evaluate(null, 3, 4, 5, EvaluatorConfig(), isShiny = true)
+        assertEquals(RecommendationType.SHINY_BACKGROUND, e.type)
+        assertFalse(e.metaFound)
     }
 }

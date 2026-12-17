@@ -33,7 +33,25 @@ class IvAnalyzer : AutoCloseable {
         val sta: Int,
         val barsDetected: Boolean,
         val barsFound: Int,
-        val ocrOk: Boolean
+        val ocrOk: Boolean,
+        /** ✨ 이로치(픽셀 추정 또는 OCR '이로치' 표시). */
+        val isShiny: Boolean = false,
+        /** 이로치 판단에 OCR 문구가 쓰였는지. */
+        val shinyFromOcr: Boolean = false,
+        val shinyConfidence: Double = 0.0,
+        /** 🖼️ 특별배경(상단 하늘 띠 패턴 분석). */
+        val hasBackground: Boolean = false,
+        val backgroundConfidence: Double = 0.0,
+        /** 화면에서 읽은 개체 키(m) / 몸무게(kg) / 사이즈 배지(XXL·XL·XS·XXS). */
+        val heightM: Double? = null,
+        val weightKg: Double? = null,
+        val sizeTag: String? = null,
+        /** 화면에 보인 지역폼 단서(예: "알로라"). */
+        val formHint: String? = null,
+        /** 🏆 쇼케이스 예상 점수(종 기준값이 있을 때). */
+        val showcase: ShowcaseCalculator.Breakdown? = null,
+        /** 화면에 보인 특이사항(디버깅/안내용). */
+        val visualNote: String? = null
     )
 
     private data class OcrLine(val text: String, val top: Int?)
@@ -66,8 +84,27 @@ class IvAnalyzer : AutoCloseable {
 
         val bars = detectBars(bitmap)
         val cp = parseCp(allText, allLines, bitmap.height)
-        val meta = PokemonDatabase.findByNameLines(allLines.map { it.text })
-            ?: PokemonDatabase.findByName(allText)
+        val formHint = VisualFeatureDetector.regionFormIn(allText)
+        val meta = PokemonDatabase.findByNameLines(allLines.map { it.text }, formHint)
+            ?: PokemonDatabase.findByName(allText)?.let { m ->
+                if (formHint != null) PokemonDatabase.formByLabel(m, formHint) ?: m else m
+            }
+        val visual = detectVisualFeatures(bitmap)
+        val shinyFromOcr = VisualFeatureDetector.shinyKeywordIn(allText)
+        val isShiny = shinyFromOcr || (visual?.shiny?.detected == true)
+        val heightM = ShowcaseCalculator.parseHeight(allText)
+        val weightKg = ShowcaseCalculator.parseWeight(allText)
+        val sizeTag = ShowcaseCalculator.parseSizeTag(allText)
+        val showcase = meta?.let {
+            ShowcaseCalculator.calculate(heightM, weightKg, sizeTag, bars.atk, bars.def, bars.sta, it)
+        }
+        val note = visual?.let { v ->
+            buildString {
+                append(v.shiny.label)
+                append(" · ")
+                append(v.background.label)
+            }
+        }
         return Analysis(
             fullText = allText,
             pokemonName = meta?.displayName,
@@ -78,7 +115,21 @@ class IvAnalyzer : AutoCloseable {
             sta = bars.sta,
             barsDetected = bars.detected,
             barsFound = bars.barsFound,
-            ocrOk = allText.isNotBlank()
+            ocrOk = allText.isNotBlank(),
+            isShiny = isShiny,
+            shinyFromOcr = shinyFromOcr,
+            shinyConfidence = maxOf(
+                if (shinyFromOcr) 1.0 else 0.0,
+                visual?.shiny?.confidence ?: 0.0
+            ),
+            hasBackground = visual?.background?.special == true,
+            backgroundConfidence = visual?.background?.confidence ?: 0.0,
+            heightM = heightM,
+            weightKg = weightKg,
+            sizeTag = sizeTag,
+            formHint = formHint,
+            showcase = showcase,
+            visualNote = note
         )
     }
 
@@ -210,6 +261,47 @@ class IvAnalyzer : AutoCloseable {
     }
 
     // ---------------------------------------------------------------- Bars
+
+    private data class Visual (
+        val shiny: VisualFeatureDetector.ShinyResult,
+        val background: VisualFeatureDetector.BackgroundResult
+    )
+
+    /**
+     * 이로치·특별배경 판단용 픽셀 분석. 화면 폭 480px로 줄여서 본다(속도·메모리).
+     * 실패하면 null을 돌려주고 이로치/배경은 '아님'으로 둔다.
+     */
+    private fun detectVisualFeatures(bitmap: Bitmap): Visual? {
+        val w = bitmap.width
+        val h = bitmap.height
+        if (w < 40 || h < 40) return null
+        val targetW = minOf(480, w)
+        var scaled: Bitmap? = null
+        return try {
+            val work = if (targetW == w) {
+                bitmap
+            } else {
+                val targetH = maxOf(1, Math.round(h * (targetW.toFloat() / w)))
+                Bitmap.createScaledBitmap(bitmap, targetW, targetH, true).also { scaled = it }
+            }
+            val bw = work.width
+            val bh = work.height
+            val pixels = IntArray(bw * bh)
+            work.getPixels(pixels, 0, bw, 0, 0, bw, bh)
+            Visual(
+                shiny = VisualFeatureDetector.detectShiny(pixels, bw, bh),
+                background = VisualFeatureDetector.detectBackground(pixels, bw, bh)
+            )
+        } catch (_: Throwable) {
+            null
+        } finally {
+            try {
+                val toRecycle = scaled
+                if (toRecycle != null && toRecycle !== bitmap && !toRecycle.isRecycled) toRecycle.recycle()
+            } catch (_: Throwable) {
+            }
+        }
+    }
 
     private fun detectBars(bitmap: Bitmap): BarDetector.Result {
         val w = bitmap.width

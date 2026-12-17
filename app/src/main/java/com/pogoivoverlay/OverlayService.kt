@@ -46,6 +46,7 @@ import com.pogoivoverlay.databinding.ItemPickerNameBinding
 import com.pogoivoverlay.databinding.ViewNamePickerBinding
 import com.pogoivoverlay.databinding.ViewOverlayButtonBinding
 import com.pogoivoverlay.databinding.ViewOverlayCardBinding
+import com.pogoivoverlay.databinding.ViewShowcaseInputBinding
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -68,6 +69,10 @@ class OverlayService : Service() {
     private var pickerParams: WindowManager.LayoutParams? = null
     private var pickerAdapter: NamePickerAdapter? = null
     private var pickerFilterRunnable: Runnable? = null
+
+    private var showcaseBinding: ViewShowcaseInputBinding? = null
+    private var showcaseParams: WindowManager.LayoutParams? = null
+    private var pendingSizeTag: String? = null
 
     private var mediaProjection: MediaProjection? = null
     private var projectionCallback: MediaProjection.Callback? = null
@@ -93,10 +98,20 @@ class OverlayService : Service() {
     private var curHistoryId: Long? = null
     private var curHistoryCreatedAt: Long = 0L
 
+    // ✨ 이로치 · 🖼️ 특별배경 · 지역폼 · 🏆 쇼케이스
+    private var curIsShiny = false
+    private var curShinyAuto = false
+    private var curHasBackground = false
+    private var curBackgroundAuto = false
+    private var curHeightM: Double? = null
+    private var curWeightKg: Double? = null
+    private var curSizeTag: String? = null
+
     override fun onCreate() {
         super.onCreate()
         PokemonDatabase.ensureLoaded(this)
         HistoryRepository.init(this)
+        EvaluatorSettings.load(this)
         windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
         val thread = HandlerThread("pogo-iv-capture")
         thread.start()
@@ -396,6 +411,9 @@ class OverlayService : Service() {
         binding.btnDefPlus.setOnClickListener { adjustStat(1, +1) }
         binding.btnStaMinus.setOnClickListener { adjustStat(2, -1) }
         binding.btnStaPlus.setOnClickListener { adjustStat(2, +1) }
+        binding.chipShiny.setOnClickListener { toggleShiny() }
+        binding.chipBackground.setOnClickListener { toggleBackground() }
+        binding.tvShowcase.setOnClickListener { openShowcaseInput() }
         makeDraggable(binding.dragHandle, params, null)
 
         return try {
@@ -428,6 +446,32 @@ class OverlayService : Service() {
         } catch (_: Throwable) {
             toast(getString(R.string.card_capture_failed))
         }
+    }
+
+    // ------------------------------------------------------------ ✨🖼️ chips
+
+    private fun toggleShiny() {
+        curIsShiny = !curIsShiny
+        curShinyAuto = false
+        val eval = updateCardUi()
+        updateCurrentHistory(eval)
+        toast(
+            getString(
+                if (curIsShiny) R.string.toast_shiny_on else R.string.toast_shiny_off
+            )
+        )
+    }
+
+    private fun toggleBackground() {
+        curHasBackground = !curHasBackground
+        curBackgroundAuto = false
+        val eval = updateCardUi()
+        updateCurrentHistory(eval)
+        toast(
+            getString(
+                if (curHasBackground) R.string.toast_background_on else R.string.toast_background_off
+            )
+        )
     }
 
     private fun stopOverlayWithToast() {
@@ -643,6 +687,148 @@ class OverlayService : Service() {
         }
     }
 
+    // ------------------------------------------------------------ showcase input
+
+    private fun openShowcaseInput() {
+        if (showcaseBinding != null) return
+        closePicker()
+        val binding = try {
+            ViewShowcaseInputBinding.inflate(LayoutInflater.from(this))
+        } catch (t: Throwable) {
+            return
+        }
+        val size = screenSize()
+        val width = minOf(size.x - dp(24), dp(340)).coerceAtLeast(dp(250))
+        val params = WindowManager.LayoutParams(
+            width,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.CENTER
+            softInputMode = WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE or
+                WindowManager.LayoutParams.SOFT_INPUT_ADJUST_PAN
+        }
+
+        pendingSizeTag = curSizeTag
+        curHeightM?.let { binding.etShowcaseHeight.setText(formatDecimal(it)) }
+        curWeightKg?.let { binding.etShowcaseWeight.setText(formatDecimal(it)) }
+        binding.etShowcaseHeight.setSelection(binding.etShowcaseHeight.text?.length ?: 0)
+        updateSizeChips(binding)
+        updateShowcasePreview(binding)
+
+        val watcher = object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+            override fun afterTextChanged(s: Editable?) {
+                updateShowcasePreview(binding)
+            }
+        }
+        binding.etShowcaseHeight.addTextChangedListener(watcher)
+        binding.etShowcaseWeight.addTextChangedListener(watcher)
+
+        binding.chipSizeNone.setOnClickListener {
+            pendingSizeTag = null
+            updateSizeChips(binding)
+            updateShowcasePreview(binding)
+        }
+        binding.chipSizeXs.setOnClickListener {
+            pendingSizeTag = ShowcaseCalculator.TAG_XS
+            updateSizeChips(binding)
+            updateShowcasePreview(binding)
+        }
+        binding.chipSizeXl.setOnClickListener {
+            pendingSizeTag = ShowcaseCalculator.TAG_XL
+            updateSizeChips(binding)
+            updateShowcasePreview(binding)
+        }
+        binding.chipSizeXxl.setOnClickListener {
+            pendingSizeTag = ShowcaseCalculator.TAG_XXL
+            updateSizeChips(binding)
+            updateShowcasePreview(binding)
+        }
+        binding.btnShowcaseCancel.setOnClickListener { closeShowcaseInput() }
+        binding.btnShowcaseApply.setOnClickListener {
+            curHeightM = parseInputNumber(binding.etShowcaseHeight.text?.toString())
+            curWeightKg = parseInputNumber(binding.etShowcaseWeight.text?.toString())
+            curSizeTag = pendingSizeTag
+            closeShowcaseInput()
+            val eval = updateCardUi()
+            updateCurrentHistory(eval)
+            toast(getString(R.string.toast_showcase_applied))
+        }
+
+        try {
+            windowManager.addView(binding.root, params)
+        } catch (t: Throwable) {
+            return
+        }
+        showcaseBinding = binding
+        showcaseParams = params
+        binding.etShowcaseHeight.requestFocus()
+    }
+
+    private fun closeShowcaseInput() {
+        val binding = showcaseBinding ?: return
+        showcaseBinding = null
+        showcaseParams = null
+        try {
+            windowManager.removeView(binding.root)
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun updateSizeChips(binding: ViewShowcaseInputBinding) {
+        fun style(view: View, selected: Boolean) {
+            view.background = ContextCompat.getDrawable(
+                this,
+                if (selected) R.drawable.bg_chip_on else R.drawable.bg_chip_off
+            )
+            (view as? android.widget.TextView)?.setTextColor(
+                if (selected) 0xFF3A2A00.toInt() else 0xFFE8E8EE.toInt()
+            )
+        }
+        style(binding.chipSizeNone, pendingSizeTag == null)
+        style(binding.chipSizeXs, pendingSizeTag == ShowcaseCalculator.TAG_XS)
+        style(binding.chipSizeXl, pendingSizeTag == ShowcaseCalculator.TAG_XL)
+        style(binding.chipSizeXxl, pendingSizeTag == ShowcaseCalculator.TAG_XXL)
+    }
+
+    private fun updateShowcasePreview(binding: ViewShowcaseInputBinding) {
+        val meta = curMeta
+        if (meta == null) {
+            binding.tvShowcaseInputPreview.text = getString(R.string.showcase_no_species)
+            return
+        }
+        val b = ShowcaseCalculator.calculate(
+            heightM = parseInputNumber(binding.etShowcaseHeight.text?.toString()),
+            weightKg = parseInputNumber(binding.etShowcaseWeight.text?.toString()),
+            sizeTag = pendingSizeTag,
+            atk = curAtk,
+            def = curDef,
+            sta = curSta,
+            meta = meta
+        )
+        binding.tvShowcaseInputPreview.text = if (b.complete) {
+            getString(R.string.showcase_preview, b.label())
+        } else {
+            getString(R.string.showcase_preview_incomplete, b.label())
+        }
+    }
+
+    private fun parseInputNumber(raw: String?): Double? {
+        val t = raw?.trim()?.replace(',', '.') ?: return null
+        if (t.isEmpty()) return null
+        val v = t.toDoubleOrNull() ?: return null
+        if (!v.isFinite() || v <= 0.0) return null
+        return v
+    }
+
+    private fun formatDecimal(value: Double): String =
+        if (Math.abs(value - Math.round(value)) < 0.001) Math.round(value).toString()
+        else String.format(Locale.US, "%.2f", value)
+
     // ------------------------------------------------------------ capture flow
 
     private fun onFabTapped() {
@@ -655,6 +841,7 @@ class OverlayService : Service() {
             return
         }
         closePicker()
+        closeShowcaseInput()
         scheduleCaptureTimeout()
         handler.post capture@{
             if (destroyed) return@capture
@@ -792,6 +979,13 @@ class OverlayService : Service() {
         curSta = analysis.sta.coerceIn(0, 15)
         curBarsDetected = analysis.barsDetected
         curOcrOk = analysis.ocrOk
+        curIsShiny = analysis.isShiny
+        curShinyAuto = analysis.isShiny
+        curHasBackground = analysis.hasBackground
+        curBackgroundAuto = analysis.hasBackground
+        curHeightM = analysis.heightM
+        curWeightKg = analysis.weightKg
+        curSizeTag = analysis.sizeTag
         curHistoryId = null
         val binding = ensureCard() ?: return
         binding.root.visibility = View.VISIBLE
@@ -822,12 +1016,17 @@ class OverlayService : Service() {
     private fun updateCurrentHistory(eval: Evaluation?) {
         val id = curHistoryId ?: return
         if (eval == null) return
+        val showcase = showcaseBreakdown()
         val entry = HistoryRepository.buildEntry(
             id = id,
             timestamp = if (curHistoryCreatedAt > 0) curHistoryCreatedAt else System.currentTimeMillis(),
             meta = curMeta,
             cp = curCp,
-            eval = eval
+            eval = eval,
+            isShiny = curIsShiny,
+            hasBackground = curHasBackground,
+            formLabel = curMeta?.formLabel,
+            showcaseScore = if (showcase?.complete == true) showcase.roundedTotal else null
         )
         if (!HistoryRepository.update(entry)) {
             HistoryRepository.add(entry)
@@ -854,11 +1053,22 @@ class OverlayService : Service() {
 
     private fun updateCardUi(): Evaluation? {
         val binding = cardBinding ?: return null
-        val eval = PokemonEvaluator.evaluate(curMeta, curAtk, curDef, curSta)
+        val eval = PokemonEvaluator.evaluate(
+            meta = curMeta,
+            atkIn = curAtk,
+            defIn = curDef,
+            staIn = curSta,
+            config = EvaluatorSettings.current(),
+            isShiny = curIsShiny,
+            hasBackground = curHasBackground
+        )
 
         binding.tvName.text = curMeta?.displayName ?: getString(R.string.card_name_unknown)
         binding.tvCp.text = curCp?.let { "CP $it" } ?: getString(R.string.card_cp_unknown)
         binding.tvIv.text = "개체값 ${eval.ivTotal}/45 · ${eval.ivPercentText}"
+        refreshFlagChips()
+        refreshFormChips()
+        binding.tvShowcase.text = buildShowcaseText()
 
         binding.tvAtk.text = curAtk.toString()
         binding.tvDef.text = curDef.toString()
@@ -917,14 +1127,131 @@ class OverlayService : Service() {
         if (curMeta == null) {
             notes.add(getString(R.string.card_unknown_meta))
         }
+        if (curIsShiny && curShinyAuto) {
+            notes.add(getString(R.string.card_shiny_auto))
+        }
+        if (curHasBackground && curBackgroundAuto) {
+            notes.add(getString(R.string.card_background_auto))
+        }
         notes.add(
             getString(
                 if (curBarsDetected) R.string.card_bars_ok else R.string.card_bars_low_confidence
             )
         )
+        notes.add(EvaluatorSettings.summaryLine(EvaluatorSettings.current()))
         notes.add("기록에 자동 저장됨")
         binding.tvNote.text = notes.joinToString("\n")
         return eval
+    }
+
+    // ------------------------------------------------------------ ✨🖼️·폼·🏆 표시
+
+    private fun refreshFlagChips() {
+        val binding = cardBinding ?: return
+        binding.chipShiny.text = getString(
+            if (curIsShiny) R.string.chip_shiny_on else R.string.chip_shiny_off
+        )
+        binding.chipShiny.background = ContextCompat.getDrawable(
+            this,
+            if (curIsShiny) R.drawable.bg_chip_on else R.drawable.bg_chip_off
+        )
+        binding.chipShiny.setTextColor(if (curIsShiny) 0xFF3A2A00.toInt() else 0xFFE8E8EE.toInt())
+
+        binding.chipBackground.text = getString(
+            if (curHasBackground) R.string.chip_background_on else R.string.chip_background_off
+        )
+        binding.chipBackground.background = ContextCompat.getDrawable(
+            this,
+            if (curHasBackground) R.drawable.bg_chip_on else R.drawable.bg_chip_off
+        )
+        binding.chipBackground.setTextColor(
+            if (curHasBackground) 0xFF3A2A00.toInt() else 0xFFE8E8EE.toInt()
+        )
+    }
+
+    private fun makeChip(label: String, selected: Boolean, onClick: () -> Unit): android.widget.TextView {
+        val chip = android.widget.TextView(this)
+        chip.text = label
+        chip.textSize = 11f
+        chip.setTextColor(if (selected) 0xFF3A2A00.toInt() else 0xFFE8E8EE.toInt())
+        chip.background = ContextCompat.getDrawable(
+            this,
+            if (selected) R.drawable.bg_chip_on else R.drawable.bg_chip_off
+        )
+        chip.isClickable = true
+        chip.isFocusable = true
+        chip.setPadding(dp(9), dp(5), dp(9), dp(5))
+        chip.setOnClickListener { onClick() }
+        val lp = android.widget.LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        )
+        lp.marginStart = dp(5)
+        chip.layoutParams = lp
+        return chip
+    }
+
+    private fun refreshFormChips() {
+        val binding = cardBinding ?: return
+        val container = binding.formChips
+        container.removeAllViews()
+        val meta = curMeta
+        if (meta == null) {
+            container.visibility = View.GONE
+            return
+        }
+        val options = try {
+            PokemonDatabase.formOptions(meta)
+        } catch (_: Throwable) {
+            listOf(meta)
+        }
+        if (options.size <= 1) {
+            container.visibility = View.GONE
+            return
+        }
+        container.visibility = View.VISIBLE
+        val currentLabel = meta.formLabel
+        for (option in options) {
+            val label = option.formLabel
+            val chip = makeChip(label, label == currentLabel) {
+                if (option.speciesId != curMeta?.speciesId) {
+                    curMeta = option
+                    val eval = updateCardUi()
+                    updateCurrentHistory(eval)
+                    toast(getString(R.string.toast_form_changed, label))
+                }
+            }
+            container.addView(chip)
+        }
+    }
+
+    private fun showcaseBreakdown(): ShowcaseCalculator.Breakdown? {
+        val meta = curMeta ?: return null
+        return ShowcaseCalculator.calculate(
+            heightM = curHeightM,
+            weightKg = curWeightKg,
+            sizeTag = curSizeTag,
+            atk = curAtk,
+            def = curDef,
+            sta = curSta,
+            meta = meta
+        )
+    }
+
+    private fun buildShowcaseText(): String {
+        if (curMeta == null) return getString(R.string.showcase_no_species)
+        val b = showcaseBreakdown() ?: return getString(R.string.showcase_no_base)
+        val header = when {
+            !b.hasHeight && !b.hasWeight -> getString(R.string.showcase_unknown)
+            b.complete -> getString(R.string.showcase_score_known, b.label())
+            else -> getString(R.string.showcase_score_partial, b.label())
+        }
+        val detail = ArrayList<String>(4)
+        b.heightM?.let { detail.add("키 ${formatDecimal(it)}m") }
+        b.weightKg?.let { detail.add("몸무게 ${formatDecimal(it)}kg") }
+        b.sizeTag?.let { detail.add(it) }
+        detail.add("개체값 ${b.atk}/${b.def}/${b.sta}")
+        return header + "\n" + detail.joinToString(" · ") + " · 탭하여 수정"
     }
 
     private fun barTint(value: Int): ColorStateList {
@@ -947,6 +1274,7 @@ class OverlayService : Service() {
         captureTimeout?.let { mainHandler.removeCallbacks(it) }
         captureTimeout = null
         closePicker()
+        closeShowcaseInput()
         releaseProjection(stopProjection = true)
         fabBinding?.let {
             try {

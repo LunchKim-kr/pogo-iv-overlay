@@ -76,6 +76,7 @@ class MainActivity : AppCompatActivity() {
 
         setupTabs()
         setupOverlayPanel()
+        setupThresholdSection()
         setupHistoryPanel()
         refreshUi()
         refreshRankingStatus()
@@ -172,6 +173,131 @@ class MainActivity : AppCompatActivity() {
                 refreshHistoryList()
             }
         }
+    }
+
+    // ------------------------------------------------------------ 추천 기준선 설정
+
+    /** 기준선 UI를 만들고 저장하는 동안 나오는 콜백을 잠시 막는 플래그. */
+    private var suppressThresholdEvents = false
+
+    private fun setupThresholdSection() {
+        val cfg = EvaluatorSettings.load(this)
+        suppressThresholdEvents = true
+
+        binding.sbMinIv.max = EvaluatorSettings.MAX_HIGH_IV - EvaluatorSettings.MIN_HIGH_IV
+        binding.sbMinIv.progress = EvaluatorSettings.clampPercent(cfg.minHighIvPercent) - EvaluatorSettings.MIN_HIGH_IV
+
+        val rankLabels = EvaluatorSettings.PVP_RANK_OPTIONS.map { "#$it" }
+        binding.spPvpRank.adapter = ArrayAdapter(
+            this,
+            android.R.layout.simple_spinner_item,
+            rankLabels
+        ).apply { setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
+        binding.spPvpRank.setSelection(EvaluatorSettings.PVP_RANK_OPTIONS.indexOf(cfg.maxPvpRank).coerceAtLeast(0))
+
+        val tierLabels = EvaluatorSettings.TIER_OPTIONS.map { tierLabelForUi(it) }
+        val tierAdapter = ArrayAdapter(this, android.R.layout.simple_spinner_item, tierLabels).apply {
+            setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
+        }
+        binding.spPvpTier.adapter = tierAdapter
+        binding.spPvpTier.setSelection(EvaluatorSettings.TIER_OPTIONS.indexOf(cfg.minPvpMetaTier).coerceAtLeast(0))
+        binding.spRaidTier.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_item, tierLabels).apply {
+            setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
+        }
+        binding.spRaidTier.setSelection(EvaluatorSettings.TIER_OPTIONS.indexOf(cfg.minRaidTier).coerceAtLeast(0))
+        binding.swProtectRare.isChecked = cfg.protectShinyAndBackground
+        suppressThresholdEvents = false
+
+        refreshThresholdLabels()
+        refreshThresholdSummary()
+
+        binding.sbMinIv.setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seekBar: android.widget.SeekBar?, progress: Int, fromUser: Boolean) {
+                refreshThresholdLabels()
+            }
+
+            override fun onStartTrackingTouch(seekBar: android.widget.SeekBar?) {}
+
+            override fun onStopTrackingTouch(seekBar: android.widget.SeekBar?) {
+                if (suppressThresholdEvents) return
+                saveThresholds()
+            }
+        })
+
+        val onItemSelected = object : android.widget.AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, position: Int, id: Long) {
+                if (suppressThresholdEvents) return
+                saveThresholds()
+            }
+
+            override fun onNothingSelected(parent: android.widget.AdapterView<*>?) {}
+        }
+        binding.spPvpRank.onItemSelectedListener = onItemSelected
+        binding.spPvpTier.onItemSelectedListener = onItemSelected
+        binding.spRaidTier.onItemSelectedListener = onItemSelected
+
+        binding.swProtectRare.setOnCheckedChangeListener { _, _ ->
+            if (suppressThresholdEvents) return@setOnCheckedChangeListener
+            saveThresholds()
+        }
+
+        binding.btnResetThresholds.setOnClickListener {
+            val defaults = EvaluatorSettings.reset(this)
+            suppressThresholdEvents = true
+            binding.sbMinIv.progress =
+                EvaluatorSettings.clampPercent(defaults.minHighIvPercent) - EvaluatorSettings.MIN_HIGH_IV
+            binding.spPvpRank.setSelection(EvaluatorSettings.PVP_RANK_OPTIONS.indexOf(defaults.maxPvpRank).coerceAtLeast(0))
+            binding.spPvpTier.setSelection(EvaluatorSettings.TIER_OPTIONS.indexOf(defaults.minPvpMetaTier).coerceAtLeast(0))
+            binding.spRaidTier.setSelection(EvaluatorSettings.TIER_OPTIONS.indexOf(defaults.minRaidTier).coerceAtLeast(0))
+            binding.swProtectRare.isChecked = defaults.protectShinyAndBackground
+            suppressThresholdEvents = false
+            refreshThresholdLabels()
+            refreshThresholdSummary()
+            Toast.makeText(this, R.string.toast_thresholds_reset, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun tierLabelForUi(tier: String): String =
+        if (tier == EvaluatorSettings.TIER_ALL) getString(R.string.tier_all_label) else "${tier}티어"
+
+    private fun selectedTier(spinner: android.widget.Spinner, fallback: String): String {
+        val idx = spinner.selectedItemPosition
+        if (idx < 0 || idx >= EvaluatorSettings.TIER_OPTIONS.size) return fallback
+        return EvaluatorSettings.TIER_OPTIONS[idx]
+    }
+
+    private fun configFromUi(): EvaluatorConfig {
+        val percent = EvaluatorSettings.MIN_HIGH_IV + binding.sbMinIv.progress
+        val rankIdx = binding.spPvpRank.selectedItemPosition
+            .coerceIn(0, EvaluatorSettings.PVP_RANK_OPTIONS.size - 1)
+        return EvaluatorConfig(
+            minHighIvPercent = EvaluatorSettings.clampPercent(percent),
+            maxPvpRank = EvaluatorSettings.PVP_RANK_OPTIONS[rankIdx],
+            minPvpMetaTier = selectedTier(binding.spPvpTier, EvaluatorConfig.DEFAULT_MIN_PVP_META_TIER),
+            minRaidTier = selectedTier(binding.spRaidTier, EvaluatorConfig.DEFAULT_MIN_RAID_TIER),
+            protectShinyAndBackground = binding.swProtectRare.isChecked
+        )
+    }
+
+    private fun saveThresholds() {
+        EvaluatorSettings.save(this, configFromUi())
+        refreshThresholdLabels()
+        refreshThresholdSummary()
+        Toast.makeText(this, R.string.toast_thresholds_saved, Toast.LENGTH_SHORT).show()
+    }
+
+    private fun refreshThresholdLabels() {
+        val percent = EvaluatorSettings.MIN_HIGH_IV + binding.sbMinIv.progress
+        binding.tvThresholdIv.text = getString(R.string.threshold_high_iv, percent)
+        val rankIdx = binding.spPvpRank.selectedItemPosition
+        val rank = EvaluatorSettings.PVP_RANK_OPTIONS.getOrElse(
+            rankIdx.coerceIn(0, EvaluatorSettings.PVP_RANK_OPTIONS.size - 1)
+        ) { EvaluatorConfig.DEFAULT_MAX_PVP_RANK }
+        binding.tvThresholdPvpRankLabel.text = getString(R.string.threshold_pvp_rank, rank)
+    }
+
+    private fun refreshThresholdSummary() {
+        binding.tvThresholdSummary.text = EvaluatorSettings.describe(EvaluatorSettings.current())
     }
 
     private fun setupHistoryPanel() {
@@ -554,6 +680,13 @@ class MainActivity : AppCompatActivity() {
             b.tvHistoryName.text = "${e.name}$enPart"
             val cpText = e.cp?.let { "CP $it" } ?: "CP --"
             b.tvHistorySub.text = "$cpText · 공${e.atk}/방${e.def}/체${e.sta} · 개체값 ${e.ivPercentText} (${e.ivTotal}/45)"
+            val tags = e.tagLine
+            if (tags != null) {
+                b.tvHistoryTags.text = tags
+                b.tvHistoryTags.visibility = View.VISIBLE
+            } else {
+                b.tvHistoryTags.visibility = View.GONE
+            }
             b.tvHistoryRanks.text = buildRanksLine(e)
             b.historyBody.setOnClickListener { b.cbSelect.isChecked = !b.cbSelect.isChecked }
             b.btnDeleteHistory.setOnClickListener {
@@ -601,6 +734,29 @@ class MainActivity : AppCompatActivity() {
             cells = entries.map { it.name },
             best = emptySet(),
             header = true
+        ))
+        rows.add(CompareRow(
+            "이로치",
+            entries.map { if (it.isShiny) "✨ 이로치" else "-" },
+            emptySet()
+        ))
+        rows.add(CompareRow(
+            "특별배경",
+            entries.map { if (it.hasBackground) "🖼️ 배경" else "-" },
+            emptySet()
+        ))
+        rows.add(CompareRow(
+            "폼",
+            entries.map { e ->
+                val f = e.formLabel
+                if (f.isNullOrBlank() || f == PokemonDatabase.FORM_OTHER) "-" else f
+            },
+            emptySet()
+        ))
+        rows.add(CompareRow(
+            "🏆 쇼케이스 점수",
+            entries.map { e -> e.showcaseScore?.let { "${it}점" } ?: "-" },
+            bestMax(entries.map { it.showcaseScore?.toDouble() })
         ))
         rows.add(CompareRow(
             "CP",

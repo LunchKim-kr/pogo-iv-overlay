@@ -104,5 +104,40 @@ class HistoryRepositoryTest {
         assertEquals(eval.ultra?.ivRank?.rank, entry.ultraRank)
         assertEquals(eval.master?.metaRank?.rank, entry.masterMetaRank)
         assertEquals(93.333, entry.ivPercent, 0.01)
+        assertEquals("일반", entry.formLabel)
+    }
+
+    @Test
+    fun shinyBackgroundFormAndShowcaseSurviveJson() {
+        val entry = HistoryEntry(
+            id = 7L, timestamp = 9000L, speciesId = "ninetales_alolan", name = "알로라 나인테일",
+            enName = "Ninetales (Alolan)", cp = 1480, atk = 2, def = 15, sta = 15,
+            ivPercent = 71.1, raidTier = "D",
+            isShiny = true, hasBackground = true, formLabel = "알로라", showcaseScore = 964
+        )
+        val parsed = HistoryRepository.parseJson(HistoryRepository.toJson(listOf(entry)))
+        assertEquals(1, parsed.size)
+        assertEquals(entry, parsed[0])
+        assertTrue(parsed[0].isShiny)
+        assertTrue(parsed[0].hasBackground)
+        assertEquals("알로라", parsed[0].formLabel)
+        assertEquals(964, parsed[0].showcaseScore)
+        assertTrue(parsed[0].tagLine!!.contains("알로라"))
+        assertTrue(parsed[0].tagLine!!.contains("✨ 이로치"))
+        assertTrue(parsed[0].tagLine!!.contains("🏆 964점"))
+    }
+
+    @Test
+    fun buildEntryStoresFormAndFlags() {
+        val alolan = PokemonDatabase.findByKoreanName("알로라 나인테일")
+        assertNotNull(alolan)
+        val eval = PokemonEvaluator.evaluate(alolan, 2, 15, 15, EvaluatorConfig(), isShiny = true)
+        val entry = HistoryRepository.buildEntry(
+            11L, 6000L, alolan, 1480, eval, showcaseScore = 964
+        )
+        assertEquals("알로라", entry.formLabel)
+        assertTrue(entry.isShiny)
+        assertEquals(964, entry.showcaseScore)
+        assertNull(entry.tagLine!!.let { if (it.contains("배경")) it else null })
     }
 }

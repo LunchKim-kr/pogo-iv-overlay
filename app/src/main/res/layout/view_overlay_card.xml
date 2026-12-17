@@ -69,6 +69,64 @@
         android:textColor="#FFE0E0E0"
         android:textSize="14sp" />
 
+    <!-- ✨ 이로치 · 🖼️ 배경 토글 + 지역폼 선택 (가로 스크롤) -->
+    <HorizontalScrollView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="6dp"
+        android:clipToPadding="false"
+        android:fillViewport="false"
+        android:scrollbars="none">
+
+        <LinearLayout
+            android:id="@+id/flagRow"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <TextView
+                android:id="@+id/chipShiny"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:background="@drawable/bg_chip_off"
+                android:clickable="true"
+                android:focusable="true"
+                android:paddingStart="9dp"
+                android:paddingTop="5dp"
+                android:paddingEnd="9dp"
+                android:paddingBottom="5dp"
+                android:text="@string/chip_shiny_off"
+                android:textColor="#FFE8E8EE"
+                android:textSize="11sp" />
+
+            <TextView
+                android:id="@+id/chipBackground"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="5dp"
+                android:background="@drawable/bg_chip_off"
+                android:clickable="true"
+                android:focusable="true"
+                android:paddingStart="9dp"
+                android:paddingTop="5dp"
+                android:paddingEnd="9dp"
+                android:paddingBottom="5dp"
+                android:text="@string/chip_background_off"
+                android:textColor="#FFE8E8EE"
+                android:textSize="11sp" />
+
+            <LinearLayout
+                android:id="@+id/formChips"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal" />
+
+        </LinearLayout>
+
+    </HorizontalScrollView>
+
     <!-- Attack row -->
     <LinearLayout
         android:layout_width="match_parent"
@@ -298,6 +356,25 @@
         android:text=""
         android:textColor="#FFE8E8EE"
         android:textSize="13sp" />
+
+    <!-- 🏆 쇼케이스 예상 점수 (탭하면 키·몸무게 입력 창) -->
+    <TextView
+        android:id="@+id/tvShowcase"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="6dp"
+        android:background="@drawable/bg_league_box"
+        android:clickable="true"
+        android:focusable="true"
+        android:lineSpacingExtra="1dp"
+        android:paddingStart="8dp"
+        android:paddingTop="6dp"
+        android:paddingEnd="8dp"
+        android:paddingBottom="6dp"
+        android:text="@string/showcase_unknown"
+        android:textColor="#FFFFE0A3"
+        android:textSize="12sp"
+        android:textStyle="bold" />
 
     <!-- Per-league IV rank + PvPoke meta rank breakdown -->
     <LinearLayout

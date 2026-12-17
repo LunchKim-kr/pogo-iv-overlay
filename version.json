@@ -1,6 +1,6 @@
 {
-  "versionCode": 3,
-  "versionName": "2.1.0",
+  "versionCode": 4,
+  "versionName": "2.2.0",
   "apkUrl": "https://github.com/LunchKim-kr/pogo-iv-overlay/releases/download/latest-build/app-debug.apk",
-  "notes": "인앱 자동 업데이트 및 고정 서명 키 적용"
+  "notes": "이로치·배경·지역폼 구분, 쇼케이스 점수 계산기, 추천 기준선 커스터마이징 추가"
 }

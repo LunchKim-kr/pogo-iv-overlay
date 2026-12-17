@@ -35,10 +35,37 @@ data class HistoryEntry(
     val masterMetaRank: Int? = null,
     val masterTier: String? = null,
     val masterSpecies: String? = null,
-    val raidTier: String? = null
+    val raidTier: String? = null,
+    /** ✨ 이로치 표시(자동 추정 또는 사용자 토글). */
+    val isShiny: Boolean = false,
+    /** 🖼️ 특별배경 표시(자동 추정 또는 사용자 토글). */
+    val hasBackground: Boolean = false,
+    /** 폼 이름: 일반 / 알로라 / 가라르 / 히스이 / 팔데아 / 그림자 / 메가. */
+    val formLabel: String? = null,
+    /** 🏆 쇼케이스 예상 점수(키·몸무게를 알 때만). */
+    val showcaseScore: Int? = null
 ) {
     val ivTotal: Int get() = atk + def + sta
     val ivPercentText: String get() = String.format(Locale.US, "%.1f%%", ivPercent)
+
+    /** 목록에 붙일 배지(예: "알로라 · ✨ 이로치 · 🖼️ 배경 · 🏆 964점"). */
+    val tagLine: String?
+        get() = buildString {
+            val form = formLabel?.takeIf { it.isNotBlank() && it != PokemonDatabase.FORM_NORMAL && it != PokemonDatabase.FORM_OTHER }
+            if (form != null) append(form)
+            if (isShiny) {
+                if (isNotEmpty()) append(" · ")
+                append("✨ 이로치")
+            }
+            if (hasBackground) {
+                if (isNotEmpty()) append(" · ")
+                append("🖼️ 배경")
+            }
+            if (showcaseScore != null) {
+                if (isNotEmpty()) append(" · ")
+                append("🏆 ").append(showcaseScore).append("점")
+            }
+        }.takeIf { it.isNotEmpty() }
 }
 
 object HistoryRepository {
@@ -131,7 +158,11 @@ object HistoryRepository {
         timestamp: Long,
         meta: PokemonMeta?,
         cp: Int?,
-        eval: Evaluation
+        eval: Evaluation,
+        isShiny: Boolean = eval.isShiny,
+        hasBackground: Boolean = eval.hasBackground,
+        formLabel: String? = meta?.formLabel ?: eval.formLabel,
+        showcaseScore: Int? = null
     ): HistoryEntry {
         val great = eval.great
         val ultra = eval.ultra
@@ -164,7 +195,11 @@ object HistoryRepository {
             masterMetaRank = master?.metaRank?.rank,
             masterTier = master?.metaTier,
             masterSpecies = master?.meta?.ko,
-            raidTier = master?.meta?.raidTier ?: meta?.raidTier
+            raidTier = master?.meta?.raidTier ?: meta?.raidTier,
+            isShiny = isShiny,
+            hasBackground = hasBackground,
+            formLabel = formLabel,
+            showcaseScore = showcaseScore
         )
     }
 
@@ -202,6 +237,10 @@ object HistoryRepository {
             o.put("masterTier", e.masterTier ?: JSONObject.NULL)
             o.put("masterSpecies", e.masterSpecies ?: JSONObject.NULL)
             o.put("raidTier", e.raidTier ?: JSONObject.NULL)
+            o.put("isShiny", e.isShiny)
+            o.put("hasBackground", e.hasBackground)
+            o.put("formLabel", e.formLabel ?: JSONObject.NULL)
+            o.put("showcaseScore", e.showcaseScore ?: JSONObject.NULL)
             arr.put(o)
         }
         return arr.toString()
@@ -243,7 +282,11 @@ object HistoryRepository {
                         masterMetaRank = o.intOrNull("masterMetaRank"),
                         masterTier = o.stringOrNull("masterTier"),
                         masterSpecies = o.stringOrNull("masterSpecies"),
-                        raidTier = o.stringOrNull("raidTier")
+                        raidTier = o.stringOrNull("raidTier"),
+                        isShiny = o.optBoolean("isShiny", false),
+                        hasBackground = o.optBoolean("hasBackground", false),
+                        formLabel = o.stringOrNull("formLabel"),
+                        showcaseScore = o.intOrNull("showcaseScore")
                     )
                 )
             }

@@ -14,6 +14,10 @@ data class PokemonMeta(
     val baseAtk: Int,
     val baseDef: Int,
     val baseSta: Int,
+    /** 종(種) 기준 키(m). 쇼케이스 점수 계산에 쓴다. */
+    val baseHeightM: Double = 1.0,
+    /** 종(種) 기준 몸무게(kg). 쇼케이스 점수 계산에 쓴다. */
+    val baseWeightKg: Double = 10.0,
     val familyId: String? = null,
     val parent: String? = null,
     val evolutions: List<String> = emptyList(),
@@ -29,6 +33,9 @@ data class PokemonMeta(
     val isLegendaryLike: Boolean
         get() = tags.any { it == "legendary" || it == "ultrabeast" || it == "mythical" }
     val isMegaOrPrimal: Boolean get() = mega || speciesId.contains("_primal")
+
+    /** 결과 카드·기록에 쓰는 폼 이름: 일반 / 알로라 / 가라르 / 히스이 / 팔데아 / 그림자 / 메가. */
+    val formLabel: String get() = PokemonDatabase.formLabelOf(this)
 }
 
 /** PvPoke meta ranking entry for one league. */
@@ -175,6 +182,8 @@ object PokemonDatabase {
                         baseAtk = o.optInt("atk"),
                         baseDef = o.optInt("def"),
                         baseSta = o.optInt("sta"),
+                        baseHeightM = o.optDouble("baseHeight", 1.0).takeIf { it > 0.0 } ?: 1.0,
+                        baseWeightKg = o.optDouble("baseWeight", 10.0).takeIf { it > 0.0 } ?: 10.0,
                         familyId = o.optString("familyId").takeIf { it.isNotBlank() && it != "null" },
                         parent = o.optString("parent").takeIf { it.isNotBlank() && it != "null" },
                         evolutions = evo,
@@ -292,6 +301,66 @@ object PokemonDatabase {
         else -> 9
     }
 
+    // ------------------------------------------------------------ forms
+
+    /** 지역폼 이름(한국어 표기 그대로). */
+    val REGION_FORM_LABELS = listOf("알로라", "가라르", "히스이", "팔데아")
+
+    const val FORM_NORMAL = "일반"
+    const val FORM_SHADOW = "그림자"
+    const val FORM_MEGA = "메가"
+    const val FORM_OTHER = "폼"
+
+    /**
+     * 포켓몬 이름으로 폼을 읽는다: 일반 / 알로라 / 가라르 / 히스이 / 팔데아 / 그림자 / 메가.
+     * (이름에 드러나지 않는 다른 폼은 "폼")
+     */
+    fun formLabelOf(meta: PokemonMeta): String {
+        if (meta.mega) return FORM_MEGA
+        if (meta.ko.startsWith(FORM_SHADOW)) return FORM_SHADOW
+        for (region in REGION_FORM_LABELS) {
+            if (meta.ko.startsWith("$region ")) return region
+        }
+        return if (meta.defaultForm) FORM_NORMAL else FORM_OTHER
+    }
+
+    /**
+     * 결과 카드의 폼 선택 칩에 넣을 후보들.
+     * 같은 도감 번호에 일반/알로라/가라르/히스이/팔데아/그림자가 있으면 모두 모은다.
+     */
+    fun formOptions(meta: PokemonMeta): List<PokemonMeta> {
+        ensureAutoLoaded()
+        val sameDex = byDex[meta.dex] ?: return listOf(meta)
+        val out = ArrayList<PokemonMeta>(6)
+        fun addIf(candidate: PokemonMeta?) {
+            if (candidate == null) return
+            if (out.any { it.speciesId == candidate.speciesId }) return
+            out.add(candidate)
+        }
+        val regionPrefix = REGION_FORM_LABELS.firstOrNull { meta.ko.startsWith("$it ") }
+        addIf(
+            sameDex.firstOrNull { it.defaultForm && !it.shadow && !it.mega && formLabelOf(it) == FORM_NORMAL }
+                ?: sameDex.firstOrNull { !it.shadow && !it.mega && formLabelOf(it) == FORM_NORMAL }
+        )
+        for (region in REGION_FORM_LABELS) {
+            addIf(sameDex.firstOrNull { it.ko.startsWith("$region ") && !it.shadow && !it.mega })
+        }
+        val shadowName = if (regionPrefix != null) "$FORM_SHADOW $regionPrefix ${meta.baseKo}" else "$FORM_SHADOW ${meta.baseKo}"
+        val shadow = sameDex.firstOrNull { it.shadow && it.ko == shadowName }
+            ?: sameDex.firstOrNull {
+                it.shadow && !it.mega &&
+                    (regionPrefix == null || it.ko.startsWith("$FORM_SHADOW $regionPrefix "))
+            }
+        addIf(shadow)
+        // 특수 폼(오리진폼 등)은 카드에서 현재 폼을 유지할 수 있게 맨 앞에 둔다.
+        if (out.none { it.speciesId == meta.speciesId }) out.add(0, meta)
+        return out
+    }
+
+    /** 같은 도감 번호에서 주어진 폼 이름의 포켓몬을 찾는다(없으면 null). */
+    fun formByLabel(meta: PokemonMeta, label: String): PokemonMeta? =
+        formOptions(meta).firstOrNull { formLabelOf(it) == label }
+
     // ------------------------------------------------------------ name matching
 
     private val NOISE_WORDS = listOf("그림자", "정화된", "정화", "shadow", "purified")
@@ -348,8 +417,16 @@ object PokemonDatabase {
     /**
      * Line-based OCR matching: exact match first, then substring match, then fuzzy Levenshtein
      * matching against all Korean/English names (and aliases).
+     *
+     * [formHint]가 주우면(예: 화면에 '알로라'가 보임) 같은 도감 번호의 해당 폼으로 바꿔 돌려준다.
      */
-    fun findByNameLines(rawLines: List<String>): PokemonMeta? {
+    fun findByNameLines(rawLines: List<String>, formHint: String? = null): PokemonMeta? {
+        val found = findByNameLinesExact(rawLines) ?: return null
+        val hint = formHint?.takeIf { it.isNotBlank() } ?: return found
+        return formByLabel(found, hint) ?: found
+    }
+
+    private fun findByNameLinesExact(rawLines: List<String>): PokemonMeta? {
         if (_all.isEmpty()) ensureAutoLoaded()
         if (_all.isEmpty()) return null
         val normLines = ArrayList<String>()
@@ -550,7 +627,10 @@ object PokemonDatabase {
 
 /** Final recommendation type shown on the floating result card. */
 enum class RecommendationType {
-    PERFECT, RAID_MASTER, PVP, TRANSFER
+    PERFECT, RAID_MASTER, PVP, TRANSFER,
+
+    /** ✨ 이로치 / 🖼️ 특별배경이라 박사행 대신 보관을 권하는 경우. */
+    SHINY_BACKGROUND
 }
 
 data class Evaluation(
@@ -567,10 +647,26 @@ data class Evaluation(
     val great: LeagueStat? = null,
     val ultra: LeagueStat? = null,
     val master: LeagueStat? = null,
-    val candidates: List<CandidateResult> = emptyList()
+    val candidates: List<CandidateResult> = emptyList(),
+    val isShiny: Boolean = false,
+    val hasBackground: Boolean = false,
+    val formLabel: String? = null
 ) {
     val ivPercentText: String
         get() = String.format(Locale.US, "%.1f%%", ivPercent)
+
+    /** 보관을 권하는 이유가 이로치/특별배경인지. */
+    val protectedForRareFlag: Boolean get() = type == RecommendationType.SHINY_BACKGROUND
+
+    /** 카드/기록에 붙는 배지 문자열(예: "✨ 이로치 · 🖼️ 배경"). 없으면 null. */
+    val rareBadge: String?
+        get() = buildString {
+            if (isShiny) append("✨ 이로치")
+            if (hasBackground) {
+                if (isNotEmpty()) append(" · ")
+                append("🖼️ 배경")
+            }
+        }.takeIf { it.isNotEmpty() }
 }
 
 object PokemonEvaluator {
@@ -579,13 +675,15 @@ object PokemonEvaluator {
     const val HEADLINE_RAID = "🌟 보관 추천 (레이드 / 마스터리그)"
     const val HEADLINE_PVP = "⚔️ 배틀리그 유망주 (슈퍼 / 하이퍼리그)"
     const val HEADLINE_TRANSFER = "🔄 사탕 / 교환 / 박사행 추천"
-
-    private val TOP_TIERS = setOf("S", "A")
+    const val HEADLINE_SHINY_KEEP = "✨ 이로치 / 배경 보관 추천"
 
     fun tierLabel(tier: String): String = when (tier) {
         "S", "A", "B", "C", "D" -> "${tier}티어"
         else -> "없음"
     }
+
+    private fun thresholdTierLabel(tier: String): String =
+        if (tier == EvaluatorSettings.TIER_ALL) "전체 티어" else "${tier}티어 이상"
 
     private fun leagueStatFor(meta: PokemonMeta, league: League, atk: Int, def: Int, sta: Int, ivPercent: Double): LeagueStat {
         val rank = if (league.cpCap != null) {
@@ -632,17 +730,33 @@ object PokemonEvaluator {
     /**
      * Evaluates IV spread against Great/Ultra/Master leagues (exact stat product rank +
      * PvPoke meta rank/tier) including evolution candidates.
+     *
+     * [config]의 기준선(고개체 %, PvP 순위/티어, 레이드 티어)을 그대로 적용하고,
+     * [isShiny] / [hasBackground]가 켜져 있고 보호 설정이 켜져 있으면 절대 박사행을 권하지 않는다.
      */
-    fun evaluate(meta: PokemonMeta?, atkIn: Int, defIn: Int, staIn: Int): Evaluation {
+    fun evaluate(
+        meta: PokemonMeta?,
+        atkIn: Int,
+        defIn: Int,
+        staIn: Int,
+        config: EvaluatorConfig = EvaluatorSettings.current(),
+        isShiny: Boolean = false,
+        hasBackground: Boolean = false
+    ): Evaluation {
+        val cfg = EvaluatorSettings.sanitize(config)
         val atk = atkIn.coerceIn(0, 15)
         val def = defIn.coerceIn(0, 15)
         val sta = staIn.coerceIn(0, 15)
         val total = atk + def + sta
         val percent = total / 45.0 * 100.0
         val pctText = String.format(Locale.US, "%.1f%%", percent)
+        val highIv = cfg.isHighIv(percent / 100.0)
 
         if (meta == null) {
-            return evaluateUnknown(atk, def, sta, total, percent, pctText)
+            return protectRare(
+                evaluateUnknown(atk, def, sta, total, percent, pctText, cfg),
+                cfg, isShiny, hasBackground, meta, total, pctText
+            )
         }
 
         val candidates = PokemonDatabase.evolutionCandidates(meta).map { c ->
@@ -672,16 +786,21 @@ object PokemonEvaluator {
             append(" · 마스터 ${tierLabel(masterTier ?: "-")}")
         }
 
-        val raidTop = raidTier in TOP_TIERS
-        val masterTop = masterTier in TOP_TIERS
-        val greatTop = greatTier in TOP_TIERS
-        val ultraTop = ultraTier in TOP_TIERS
-        val pvpTop = greatTop || ultraTop
+        val raidTop = cfg.allowsRaidTier(raidTier)
+        val masterTop = cfg.allowsPvpTier(masterTier)
+        // 슈퍼·하이퍼 중 '기준 티어'와 '기준 개체값 순위'를 모두 통과한 가장 좋은 리그를 PvP 대상으로 삼는다.
+        val pvpTarget = listOf(bestGreat, bestUltra)
+            .filter { cfg.allowsPvpTier(it.metaTier) && cfg.allowsPvpRank(it.ivRank?.rank) }
+            .minWithOrNull(
+                compareBy<LeagueStat>(
+                    { PokemonDatabase.tierOrder(it.metaTier) },
+                    { it.metaRank?.rank ?: Int.MAX_VALUE },
+                    { -(it.rankPercent ?: -1.0) }
+                )
+            )
+        val pvpTop = pvpTarget != null
 
-        val pvpTierBest = buildList {
-            if (greatTop) add("슈퍼리그 ${tierLabel(greatTier!!)}")
-            if (ultraTop) add("하이퍼리그 ${tierLabel(ultraTier!!)}")
-        }.joinToString(" · ")
+        val pvpTierBest = pvpTarget?.let { "${it.league.label} ${tierLabel(it.metaTier!!)}" }.orEmpty()
 
         fun evolvedSuffix(stat: LeagueStat): String =
             if (stat.meta.speciesId != meta.speciesId) " (진화 후 ${stat.meta.ko})" else ""
@@ -698,7 +817,8 @@ object PokemonEvaluator {
             headline = headline, reason = reason, tierLine = tierLine,
             type = type, metaFound = true,
             great = bestGreat, ultra = bestUltra, master = bestMaster,
-            candidates = candidates
+            candidates = candidates,
+            formLabel = meta.formLabel
         )
 
         // 1) 100%
@@ -714,56 +834,84 @@ object PokemonEvaluator {
                 pvpTop -> "100% 개체! ${pvpTierBest}에서도 최상급이라 소중히 보관 추천!"
                 else -> "100% 개체값! 희소한 완벽 개체라 소중히 보관하세요."
             }
-            return result(HEADLINE_PERFECT, reason, RecommendationType.PERFECT)
+            return protectRare(
+                result(HEADLINE_PERFECT, reason, RecommendationType.PERFECT),
+                cfg, isShiny, hasBackground, meta, total, pctText
+            )
         }
 
         // 2) Top PvP meta (Great/Ultra, including evolutions) + low attack / high bulk spread
         if (pvpTop && pvpSpread && !(masterTop && masterSpread)) {
-            val target = if (greatTop && !ultraTop) bestGreat else if (ultraTop && !greatTop) bestUltra else bestGreat
-            val reason = "$pvpTierBest · 저공고방체($atk/$def/$sta) 배틀용 개체!${evolvedSuffix(target)}"
-            return result(HEADLINE_PVP, reason, RecommendationType.PVP)
+            val target = pvpTarget!!
+            val rankPart = target.ivRank?.let {
+                "${target.league.label} 개체값 #${it.rank} (기준 #${cfg.maxPvpRank} 이내)"
+            } ?: "개체값 순위 정보 없음"
+            val reason = "$pvpTierBest · $rankPart · 저공고방체($atk/$def/$sta) 배틀용 개체!${evolvedSuffix(target)}"
+            return protectRare(
+                result(HEADLINE_PVP, reason, RecommendationType.PVP),
+                cfg, isShiny, hasBackground, meta, total, pctText
+            )
         }
 
-        // 3) Raid / Master League candidate
-        if (raidTop || masterTop) {
-            val raidOk = raidSpread ||
-                (raidTop && total >= 30 && atk >= 10) ||
-                (masterTop && total >= 33)
-            if (raidOk) {
-                val parts = buildList {
-                    if (raidTop) add("레이드 ${tierLabel(raidTier)}")
-                    if (masterTop) add("마스터리그 ${tierLabel(masterTier!!)}")
-                }.joinToString(" · ")
-                val tail = when {
-                    atk >= 13 && total >= 37 -> "공${atk} 고개체라 강화 추천!${evolvedSuffix(bestMaster)}"
-                    atk >= 10 -> "공${atk} 준수한 개체라 레이드 딜러로 추천!${evolvedSuffix(bestMaster)}"
-                    else -> "개체값 ${total}/45로 충분히 활용 가능!"
-                }
-                return result(HEADLINE_RAID, "$parts · $tail", RecommendationType.RAID_MASTER)
+        // 3) Raid / Master League candidate (설정한 레이드·메타 티어 기준)
+        val tierOk = raidTop || masterTop
+        val raidOk = tierOk && (
+            (raidTop && raidSpread) ||
+                (raidTop && atk >= 13 && total >= 30) ||
+                (masterTop && masterSpread && total >= 33) ||
+                (highIv && total >= 33)
+            )
+        if (raidOk) {
+            val parts = buildList {
+                if (raidTop) add("레이드 ${tierLabel(raidTier)}")
+                if (masterTop) add("마스터리그 ${tierLabel(masterTier!!)}")
+            }.joinToString(" · ")
+            val tail = when {
+                atk >= 13 && total >= 37 -> "공${atk} 고개체라 강화 추천!${evolvedSuffix(bestMaster)}"
+                atk >= 10 -> "공${atk} 준수한 개체라 레이드 딜러로 추천!${evolvedSuffix(bestMaster)}"
+                else -> "개체값 $total/45로 충분히 활용 가능!"
             }
+            return protectRare(
+                result(HEADLINE_RAID, "$parts · $tail", RecommendationType.RAID_MASTER),
+                cfg, isShiny, hasBackground, meta, total, pctText
+            )
         }
 
-        // 4) Known Pokémon outside the top tiers
-        val decentRaid = raidTier == "B" && total >= 37
-        val decentMaster = masterTier == "B" && masterSpread && total >= 37
+        // 4) 기준보다 낮은 티어지만 고개체면 서브 딜러로 남겨 둘 만하다고 알려 준다.
+        //    (사용자가 기준을 A/S로 올렸을 때 B티어 고개체를 완전히 버리지 않도록)
+        val stricterRaid = EvaluatorConfig.tierRank(cfg.minRaidTier) < PokemonDatabase.tierOrder("B") &&
+            cfg.minRaidTier != EvaluatorSettings.TIER_ALL
+        val stricterPvp = EvaluatorConfig.tierRank(cfg.minPvpMetaTier) < PokemonDatabase.tierOrder("B") &&
+            cfg.minPvpMetaTier != EvaluatorSettings.TIER_ALL
+        val decentRaid = stricterRaid && raidTier == "B" && highIv
+        val decentMaster = stricterPvp && masterTier == "B" && masterSpread && highIv
         if (decentRaid || decentMaster) {
             val reason = if (decentRaid) {
-                "레이드 B티어 · 고개체($total/45)라 서브 딜러로 활용 가능!"
+                "레이드 B티어 · 고개체($total/45)라 서브 딜러로 활용 가능! (레이드 기준 ${thresholdTierLabel(cfg.minRaidTier)})"
             } else {
-                "마스터리그 B티어 · 고개체($atk/$def/$sta)로 활용 가능!"
+                "마스터리그 B티어 · 고개체($atk/$def/$sta)로 활용 가능! (배틀 기준 ${thresholdTierLabel(cfg.minPvpMetaTier)})"
             }
-            return result(HEADLINE_RAID, reason, RecommendationType.RAID_MASTER)
+            return protectRare(
+                result(HEADLINE_RAID, reason, RecommendationType.RAID_MASTER),
+                cfg, isShiny, hasBackground, meta, total, pctText
+            )
         }
-        val reason = if (total >= 30) {
-            "개체값 $total/45($pctText) · 레이드·배틀리그 티어가 낮아 교환·사탕 정리 추천"
+
+        val thresholdLine = "기준: 고개체 ${cfg.minHighIvPercent}% · 레이드 ${thresholdTierLabel(cfg.minRaidTier)} · " +
+            "배틀 ${thresholdTierLabel(cfg.minPvpMetaTier)}/개체값 #${cfg.maxPvpRank}"
+        val reason = if (highIv) {
+            "개체값 $total/45($pctText) · $thresholdLine 에 못 미쳐 교환·사탕 정리 추천"
         } else {
-            "개체값 $total/45($pctText) · 활용도가 낮아 사탕·박사행 추천"
+            "개체값 $total/45($pctText) · 고개체 기준(${cfg.minHighIvPercent}%) 미만이라 교환·사탕 정리 추천"
         }
-        return result(HEADLINE_TRANSFER, reason, RecommendationType.TRANSFER)
+        return protectRare(
+            result(HEADLINE_TRANSFER, reason, RecommendationType.TRANSFER),
+            cfg, isShiny, hasBackground, meta, total, pctText
+        )
     }
 
     private fun evaluateUnknown(
-        atk: Int, def: Int, sta: Int, total: Int, percent: Double, pctText: String
+        atk: Int, def: Int, sta: Int, total: Int, percent: Double, pctText: String, cfg: EvaluatorConfig
     ): Evaluation {
         fun result(headline: String, reason: String, type: RecommendationType) = Evaluation(
             atk = atk, def = def, sta = sta,
@@ -771,6 +919,7 @@ object PokemonEvaluator {
             headline = headline, reason = reason, tierLine = null,
             type = type, metaFound = false
         )
+        val highIv = cfg.isHighIv(percent / 100.0)
         val lowAttack = atk <= 5
         val strongBulk = def >= 12 && sta >= 12
         val pvpSpread = (lowAttack && def + sta >= 22) || (atk <= 8 && strongBulk)
@@ -781,7 +930,7 @@ object PokemonEvaluator {
         if (lowAttack && def + sta >= 22 && total >= 24) {
             return result(HEADLINE_PVP, "저공고방체($atk/$def/$sta) · 슈퍼·하이퍼리그 배틀용 후보!", RecommendationType.PVP)
         }
-        if (raidSpread) {
+        if (raidSpread && highIv) {
             val reason = if (atk >= 13) {
                 "고개체($total/45) · 공${atk}로 레이드·마스터리그에서 활약 가능!"
             } else {
@@ -792,11 +941,47 @@ object PokemonEvaluator {
         if (pvpSpread) {
             return result(HEADLINE_PVP, "저공고방체($atk/$def/$sta) · 슈퍼·하이퍼리그 배틀용 후보!", RecommendationType.PVP)
         }
-        val reason = if (total >= 30) {
+        val reason = if (highIv) {
             "개체값 $total/45($pctText) · 레이드 주력으로는 아쉬워 교환·사탕 추천"
         } else {
-            "개체값 $total/45($pctText) · 레이드·배틀 모두 애매해 사탕·교환 추천"
+            "개체값 $total/45($pctText) · 고개체 기준(${cfg.minHighIvPercent}%) 미만이라 사탕·교환 추천"
         }
         return result(HEADLINE_TRANSFER, reason, RecommendationType.TRANSFER)
+    }
+
+    /**
+     * 이로치·특별배경 보호: 보호 설정이 켜져 있으면 박사행/교환 추천을
+     * "✨ 이로치 / 배경 보관 추천"으로 바꾼다.
+     */
+    private fun protectRare(
+        eval: Evaluation,
+        cfg: EvaluatorConfig,
+        isShiny: Boolean,
+        hasBackground: Boolean,
+        meta: PokemonMeta?,
+        total: Int,
+        pctText: String
+    ): Evaluation {
+        val flagged = eval.copy(
+            isShiny = isShiny,
+            hasBackground = hasBackground,
+            formLabel = eval.formLabel ?: meta?.formLabel
+        )
+        if (!cfg.protectShinyAndBackground) return flagged
+        if (!(isShiny || hasBackground)) return flagged
+        if (flagged.type != RecommendationType.TRANSFER) return flagged
+        val tag = buildString {
+            if (isShiny) append("✨ 이로치")
+            if (hasBackground) {
+                if (isNotEmpty()) append(" · ")
+                append("🖼️ 특별배경")
+            }
+        }
+        val reason = "$tag 보호 중! 개체값 $total/45($pctText) · 박사행 대신 보관 추천 (${flagged.reason})"
+        return flagged.copy(
+            headline = HEADLINE_SHINY_KEEP,
+            reason = reason,
+            type = RecommendationType.SHINY_BACKGROUND
+        )
     }
 }
