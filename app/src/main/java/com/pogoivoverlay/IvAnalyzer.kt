@@ -34,14 +34,20 @@ class IvAnalyzer : AutoCloseable {
         val barsDetected: Boolean,
         val barsFound: Int,
         val ocrOk: Boolean,
-        /** ✨ 이로치(픽셀 추정 또는 OCR '이로치' 표시). */
+        /** ✨ 이로치(OCR 문구 '이로치'/'Shiny'가 있을 때만). 픽셀 추정 없음. */
         val isShiny: Boolean = false,
         /** 이로치 판단에 OCR 문구가 쓰였는지. */
         val shinyFromOcr: Boolean = false,
         val shinyConfidence: Double = 0.0,
-        /** 🖼️ 특별배경(상단 하늘 띠 패턴 분석). */
+        /** 🖼️ 특별배경(OCR 문구 '스페셜 배경'이 있을 때만). 픽셀 추정 없음. */
         val hasBackground: Boolean = false,
         val backgroundConfidence: Double = 0.0,
+        /** 👤 그림자(짙은 보라 하늘 + 분홍 정화 버튼 또는 OCR '정화'/'그림자'). */
+        val isShadow: Boolean = false,
+        val shadowFromOcr: Boolean = false,
+        val shadowConfidence: Double = 0.0,
+        /** 화면에서 읽은 한국어 타입 id(예: ["grass", "poison"]). */
+        val typeIds: List<String> = emptyList(),
         /** 화면에서 읽은 개체 키(m) / 몸무게(kg) / 사이즈 배지(XXL·XL·XS·XXS). */
         val heightM: Double? = null,
         val weightKg: Double? = null,
@@ -85,25 +91,37 @@ class IvAnalyzer : AutoCloseable {
         val bars = detectBars(bitmap)
         val cp = parseCp(allText, allLines, bitmap.height)
         val formHint = VisualFeatureDetector.regionFormIn(allText)
-        val meta = PokemonDatabase.findByNameLines(allLines.map { it.text }, formHint)
-            ?: PokemonDatabase.findByName(allText)?.let { m ->
-                if (formHint != null) PokemonDatabase.formByLabel(m, formHint) ?: m else m
-            }
-        val visual = detectVisualFeatures(bitmap)
+        val typeIds = parseTypes(allLines, bitmap.height)
         val shinyFromOcr = VisualFeatureDetector.shinyKeywordIn(allText)
-        val isShiny = shinyFromOcr || (visual?.shiny?.detected == true)
+        val backgroundFromOcr = VisualFeatureDetector.specialBackgroundKeywordIn(allText)
+        val shadowFromOcr = VisualFeatureDetector.shadowKeywordIn(allText)
+        val shadowVisual = detectShadowVisual(bitmap, shadowFromOcr)
+            ?: VisualFeatureDetector.ShadowResult(shadowFromOcr, if (shadowFromOcr) 1.0 else 0.0, 0.0, 0.0, 0.0, shadowFromOcr)
+        val isShadow = shadowFromOcr || shadowVisual.detected
+        val lineNames = allLines.map { it.text }
+        val meta = PokemonDatabase.findByNameLines(lineNames, formHint, typeIds, isShadow)
+            ?: PokemonDatabase.findByName(allText)?.let { m ->
+                var picked = if (formHint != null) PokemonDatabase.formByLabel(m, formHint) ?: m else m
+                if (typeIds.isNotEmpty()) picked = PokemonDatabase.matchFormByTypes(picked, typeIds) ?: picked
+                if (isShadow) picked = PokemonDatabase.shadowFormOf(picked) ?: picked
+                picked
+            }
+        // 이로치·특별배경은 OCR에 명시적 문구가 있을 때만 true(픽셀 추정 제거).
+        val isShiny = shinyFromOcr
+        val hasBackground = backgroundFromOcr
         val heightM = ShowcaseCalculator.parseHeight(allText)
         val weightKg = ShowcaseCalculator.parseWeight(allText)
         val sizeTag = ShowcaseCalculator.parseSizeTag(allText)
         val showcase = meta?.let {
             ShowcaseCalculator.calculate(heightM, weightKg, sizeTag, bars.atk, bars.def, bars.sta, it)
         }
-        val note = visual?.let { v ->
-            buildString {
-                append(v.shiny.label)
-                append(" · ")
-                append(v.background.label)
-            }
+        val note = buildString {
+            append(if (isShiny) "✨ 이로치 문구" else "이로치 문구 없음")
+            append(" · ")
+            append(if (hasBackground) "🖼️ 특별배경 문구" else "특별배경 문구 없음")
+            append(" · ")
+            append(shadowVisual.label)
+            if (typeIds.isNotEmpty()) append(" · 타입 ").append(typeIds.joinToString("/"))
         }
         return Analysis(
             fullText = allText,
@@ -118,12 +136,13 @@ class IvAnalyzer : AutoCloseable {
             ocrOk = allText.isNotBlank(),
             isShiny = isShiny,
             shinyFromOcr = shinyFromOcr,
-            shinyConfidence = maxOf(
-                if (shinyFromOcr) 1.0 else 0.0,
-                visual?.shiny?.confidence ?: 0.0
-            ),
-            hasBackground = visual?.background?.special == true,
-            backgroundConfidence = visual?.background?.confidence ?: 0.0,
+            shinyConfidence = if (shinyFromOcr) 1.0 else 0.0,
+            hasBackground = hasBackground,
+            backgroundConfidence = if (backgroundFromOcr) 1.0 else 0.0,
+            isShadow = isShadow,
+            shadowFromOcr = shadowFromOcr,
+            shadowConfidence = if (shadowFromOcr) 1.0 else shadowVisual.confidence,
+            typeIds = typeIds,
             heightM = heightM,
             weightKg = weightKg,
             sizeTag = sizeTag,
@@ -260,18 +279,33 @@ class IvAnalyzer : AutoCloseable {
         return fixed.toIntOrNull()
     }
 
-    // ---------------------------------------------------------------- Bars
-
-    private data class Visual (
-        val shiny: VisualFeatureDetector.ShinyResult,
-        val background: VisualFeatureDetector.BackgroundResult
-    )
+    // ---------------------------------------------------------------- Types
 
     /**
-     * 이로치·특별배경 판단용 픽셀 분석. 화면 폭 480px로 줄여서 본다(속도·메모리).
-     * 실패하면 null을 돌려주고 이로치/배경은 '아님'으로 둔다.
+     * 평가 화면의 타입 표시(HP 바 아래, 보통 화면 세로 38%~62%)를 읽는다.
+     * 예: "풀 / 독", "얼음 / 강철", "악". 밴드에서 못 찾으면 '/'가 든 두 타입 줄만 보조로 본다.
      */
-    private fun detectVisualFeatures(bitmap: Bitmap): Visual? {
+    private fun parseTypes(lines: List<OcrLine>, bitmapHeight: Int): List<String> {
+        if (lines.isEmpty()) return emptyList()
+        val top = (bitmapHeight * 0.38f).toInt()
+        val bottom = (bitmapHeight * 0.62f).toInt()
+        val bandLines = lines.filter { line ->
+            val t = line.top ?: return@filter false
+            t in top..bottom
+        }.map { it.text }
+        val fromBand = VisualFeatureDetector.typesInLines(bandLines)
+        if (fromBand.isNotEmpty()) return fromBand
+        val pairLines = lines.map { it.text }.filter { it.contains('/') || it.contains('|') || it.contains('·') }
+        return VisualFeatureDetector.typesInLines(pairLines)
+    }
+
+    // ---------------------------------------------------------------- Bars
+
+    /**
+     * 그림자 판정용 픽셀 분석. 화면 폭 480px로 줄여서 본다(속도·메모리).
+     * 실패하면 null을 돌려주고, 호출쪽에서 OCR 결과만으로 판정한다.
+     */
+    private fun detectShadowVisual(bitmap: Bitmap, ocrShadow: Boolean): VisualFeatureDetector.ShadowResult? {
         val w = bitmap.width
         val h = bitmap.height
         if (w < 40 || h < 40) return null
@@ -288,10 +322,7 @@ class IvAnalyzer : AutoCloseable {
             val bh = work.height
             val pixels = IntArray(bw * bh)
             work.getPixels(pixels, 0, bw, 0, 0, bw, bh)
-            Visual(
-                shiny = VisualFeatureDetector.detectShiny(pixels, bw, bh),
-                background = VisualFeatureDetector.detectBackground(pixels, bw, bh)
-            )
+            VisualFeatureDetector.detectShadow(pixels, bw, bh, ocrShadow)
         } catch (_: Throwable) {
             null
         } finally {

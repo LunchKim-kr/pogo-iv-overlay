@@ -114,6 +114,87 @@ class PokemonDatabaseTest {
     }
 
     @Test
+    fun everySpeciesHasTypes() {
+        val valid = setOf(
+            "normal", "fire", "water", "electric", "grass", "ice", "fighting", "poison",
+            "ground", "flying", "psychic", "bug", "rock", "ghost", "dragon", "dark", "steel", "fairy"
+        )
+        val all = PokemonDatabase.all
+        assertTrue("모든 항목에 1~2개 타입이 있어야 한다", all.all { it.types.size in 1..2 })
+        assertTrue("알 수 없는 타입이 있으면 안 된다", all.all { m -> m.types.all { it in valid } })
+        assertEquals(listOf("grass", "poison"), all.first { it.speciesId == "bulbasaur" }.types)
+        assertEquals(listOf("ice"), all.first { it.speciesId == "vulpix_alolan" }.types)
+        assertEquals(listOf("steel"), all.first { it.speciesId == "meowth_galarian" }.types)
+        assertEquals(listOf("ghost", "dragon"), all.first { it.speciesId == "giratina_origin" }.types)
+    }
+
+    @Test
+    fun typeBasedFormMatchingPicksRegionalForm() {
+        val vulpix = PokemonDatabase.findByKoreanName("식스테일")!!
+        assertEquals("vulpix_alolan", PokemonDatabase.matchFormByTypes(vulpix, listOf("ice"))!!.speciesId)
+        assertEquals("vulpix", PokemonDatabase.matchFormByTypes(vulpix, listOf("fire"))!!.speciesId)
+        assertNull(PokemonDatabase.matchFormByTypes(vulpix, listOf("grass", "poison")))
+
+        val meowth = PokemonDatabase.findByKoreanName("나옹")!!
+        assertEquals("meowth_alolan", PokemonDatabase.matchFormByTypes(meowth, listOf("dark"))!!.speciesId)
+        assertEquals("meowth_galarian", PokemonDatabase.matchFormByTypes(meowth, listOf("steel"))!!.speciesId)
+        assertEquals("meowth", PokemonDatabase.matchFormByTypes(meowth, listOf("normal"))!!.speciesId)
+
+        // 같은 도감번호의 지역폼이 없는 종은 타입이 맞아도 그대로다(바뀔 폼이 없다).
+        val dragonite = PokemonDatabase.findByKoreanName("망나뇽")!!
+        assertEquals("dragonite", PokemonDatabase.matchFormByTypes(dragonite, listOf("dragon", "flying"))!!.speciesId)
+        assertNull(PokemonDatabase.matchFormByTypes(dragonite, listOf("grass", "poison")))
+    }
+
+    @Test
+    fun nameMatchUsesDetectedTypesToChooseRegionalForm() {
+        val lines = listOf("나옹", "CP 421")
+        assertEquals("meowth", PokemonDatabase.findByNameLines(lines)!!.speciesId)
+        assertEquals("meowth_alolan", PokemonDatabase.findByNameLines(lines, null, listOf("dark"))!!.speciesId)
+        assertEquals("meowth_galarian", PokemonDatabase.findByNameLines(lines, null, listOf("steel"))!!.speciesId)
+
+        val vulpixLines = listOf("식스테일", "CP 421")
+        assertEquals("vulpix_alolan", PokemonDatabase.findByNameLines(vulpixLines, null, listOf("ice"))!!.speciesId)
+        // 타입이 기본폼과 같으면 그대로 기본폼
+        assertEquals("vulpix", PokemonDatabase.findByNameLines(vulpixLines, null, listOf("fire"))!!.speciesId)
+        // 화면에 '알로라' 단서가 있으면 타입이 없어도 알로라
+        assertEquals("vulpix_alolan", PokemonDatabase.findByNameLines(vulpixLines, "알로라")!!.speciesId)
+    }
+
+    @Test
+    fun shadowFormOfConvertsSameForm() {
+        val bulbasaur = PokemonDatabase.findByKoreanName("이상해씨")!!
+        assertEquals("bulbasaur_shadow", PokemonDatabase.shadowFormOf(bulbasaur)!!.speciesId)
+        val alolanVulpix = PokemonDatabase.findByKoreanName("알로라 식스테일")!!
+        assertEquals("vulpix_alolan_shadow", PokemonDatabase.shadowFormOf(alolanVulpix)!!.speciesId)
+        val dragonite = PokemonDatabase.findByKoreanName("망나뇽")!!
+        assertEquals("dragonite_shadow", PokemonDatabase.shadowFormOf(dragonite)!!.speciesId)
+        // 이미 그림자면 그대로, 메가는 그림자 폼이 없다.
+        val shadow = PokemonDatabase.all.first { it.speciesId == "bulbasaur_shadow" }
+        assertEquals("bulbasaur_shadow", PokemonDatabase.shadowFormOf(shadow)!!.speciesId)
+        val mega = PokemonDatabase.findByKoreanName("메가 리자몽 X")!!
+        assertNull(PokemonDatabase.shadowFormOf(mega))
+    }
+
+    @Test
+    fun nameMatchAppliesShadowAndTypesTogether() {
+        // 실제 그림자 화면: 이름은 '이상해씨', OCR 타입은 풀/독, 화면은 그림자.
+        val bulba = PokemonDatabase.findByNameLines(listOf("이상해씨", "CP 375"), null, listOf("grass", "poison"), true)!!
+        assertEquals("bulbasaur_shadow", bulba.speciesId)
+        assertEquals("그림자", bulba.formLabel)
+
+        // 지역폼 + 그림자: 이름 '식스테일', 타입 얼음, 그림자 → 그림자 알로라 식스테일.
+        val alolanShadow = PokemonDatabase.findByNameLines(listOf("식스테일"), null, listOf("ice"), true)!!
+        assertEquals("vulpix_alolan_shadow", alolanShadow.speciesId)
+        assertEquals("그림자", alolanShadow.formLabel)
+
+        // 그림자가 아니면 타입 매칭만 적용된다.
+        val alolan = PokemonDatabase.findByNameLines(listOf("식스테일"), null, listOf("ice"), false)!!
+        assertEquals("vulpix_alolan", alolan.speciesId)
+        assertEquals("알로라", alolan.formLabel)
+    }
+
+    @Test
     fun formHintUpgradesBaseNameToRegionalForm() {
         // 게임 화면에는 '식스테일'만 보이지만 위쪽에 '알로라' 단서가 있는 경우
         val lines = listOf("식스테일", "CP 421")

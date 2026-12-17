@@ -103,6 +103,7 @@ class OverlayService : Service() {
     private var curShinyAuto = false
     private var curHasBackground = false
     private var curBackgroundAuto = false
+    private var curShadowAuto = false
     private var curHeightM: Double? = null
     private var curWeightKg: Double? = null
     private var curSizeTag: String? = null
@@ -983,6 +984,7 @@ class OverlayService : Service() {
         curShinyAuto = analysis.isShiny
         curHasBackground = analysis.hasBackground
         curBackgroundAuto = analysis.hasBackground
+        curShadowAuto = analysis.isShadow
         curHeightM = analysis.heightM
         curWeightKg = analysis.weightKg
         curSizeTag = analysis.sizeTag
@@ -1132,6 +1134,9 @@ class OverlayService : Service() {
         }
         if (curHasBackground && curBackgroundAuto) {
             notes.add(getString(R.string.card_background_auto))
+        }
+        if (curShadowAuto && curMeta?.formLabel == PokemonDatabase.FORM_SHADOW) {
+            notes.add(getString(R.string.card_shadow_auto))
         }
         notes.add(
             getString(

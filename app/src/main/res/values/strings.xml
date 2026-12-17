@@ -129,8 +129,9 @@
     <string name="toast_shiny_off">이로치 표시를 껐어요</string>
     <string name="toast_background_on">🖼️ 특별배경으로 표시했어요</string>
     <string name="toast_background_off">특별배경 표시를 껐어요</string>
-    <string name="card_shiny_auto">✨ 이로치로 보여요 (자동 추정) · 아니면 ✨ 버튼으로 꺼 주세요</string>
-    <string name="card_background_auto">🖼️ 특별배경으로 보여요 (자동 추정) · 아니면 🖼️ 버튼으로 꺼 주세요</string>
+    <string name="card_shiny_auto">✨ 이로치 문구를 화면에서 읽었어요 · 아니면 ✨ 버튼으로 꺼 주세요</string>
+    <string name="card_background_auto">🖼️ 특별배경 문구를 화면에서 읽었어요 · 아니면 🖼️ 버튼으로 꺼 주세요</string>
+    <string name="card_shadow_auto">👤 그림자로 인식했어요 · 아니면 아래 폼 칩으로 바꿔 주세요</string>
     <string name="card_showcase_auto">키 %1$s m · 몸무게 %2$s kg 인식</string>
     <string name="card_showcase_manual">직접 입력: 키 %1$s m · 몸무게 %2$s kg</string>
 

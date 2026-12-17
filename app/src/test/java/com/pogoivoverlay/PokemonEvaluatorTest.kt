@@ -219,6 +219,14 @@ class PokemonEvaluatorTest {
     }
 
     @Test
+    fun shadowFormCarriesShadowLabelIntoEvaluation() {
+        val shadow = PokemonDatabase.all.first { it.speciesId == "bulbasaur_shadow" }
+        assertEquals("그림자", shadow.formLabel)
+        val e = PokemonEvaluator.evaluate(shadow, 10, 10, 10, EvaluatorConfig())
+        assertEquals("그림자", e.formLabel)
+    }
+
+    @Test
     fun unknownPokemonStillRespectsShinyProtection() {
         val e = PokemonEvaluator.evaluate(null, 3, 4, 5, EvaluatorConfig(), isShiny = true)
         assertEquals(RecommendationType.SHINY_BACKGROUND, e.type)

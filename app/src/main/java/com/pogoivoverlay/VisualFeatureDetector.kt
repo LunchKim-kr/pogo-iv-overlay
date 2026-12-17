@@ -1,248 +1,182 @@
 package com.pogoivoverlay
 
-import kotlin.math.abs
 import kotlin.math.max
-import kotlin.math.min
-import kotlin.math.sqrt
 
 /**
- * 화면 픽셀만 보고 판단하는 시각 특징 감지기(순수 Kotlin, JVM 단위 테스트 가능).
+ * 화면 픽셀과 OCR 문구로 판단하는 시각 특징 감지기(순수 Kotlin, JVM 단위 테스트 가능).
  *
- * 1) 이로치(✨) 추정
- *    - 포켓몬 주변에 반짝이는 작은 별 모양 하이라이트가 뜬다.
- *    - 화면 위쪽(10%~45%) 영역에서 '아주 밝고 채도가 낮은(또는 살짝 금빛)' 픽셀이
- *      주변보다 확 밝은 작은 덩어리(별)로 3개 이상 흩어져 있으면 이로치로 본다.
- *    - 흰색 평가 카드처럼 큰 밝은 면적은 제외한다(덩어리 크기·개수 제한).
- *    - 게임 UI 변화에 흔들릴 수 있으므로 '추정'으로만 쓰고, 결과 카드의 ✨ 토글로
- *      사용자가 언제든 바로잡을 수 있게 한다. OCR에 '이로치/Shiny'가 보이면 그쪽이 우선.
+ * v2.2.1부터 이로치(✨)·특별배경(🖼️)은 **픽셀 추정을 하지 않는다.**
+ * 실제 평가 화면에는 이로치 반짝임 아이콘·배경 배지가 그려지지 않아, 상단 하늘의 밝은 점이나
+ * 패턴을 세던 예전 추정이 일반(악 타입 등)·그림자 화면에서 오인식만 만들었다.
+ * 그래서 이로치/특별배경은 OCR에 명시적 문구가 있을 때만 true이고(기본 false),
+ * 결과 카드의 1탭 토글 칩(✨ 이로치 · 🖼️ 배경)으로 사용자가 직접 켤 수 있다.
  *
- * 2) 특별 배경(🖼️) 추정
- *    - 화면 상단 하늘 띠(세로 8%~28%)의 좌우 가장자리(가로 8%~30%, 70%~92%)를 본다.
- *      가운데는 포켓몬이 걸칠 수 있어 제외하고, 상태 표시줄/테두리도 피한다.
- *    - 일반 하늘은 완만한 그라데이션이라 이웃 픽셀 차이(에지)가 작고 색 군집이 1~3개다.
- *    - 장소 카드형 특별 배경은 패턴·문양·여러 색 덩어리가 있어 에지 에너지와
- *      색 군집 수, 밝기 분산이 함께 커진다.
+ * 그림자(그림자 포켓몬)는 실제 평가 화면의 두 특징을 함께 본다.
+ *  a) 화면 위쪽(세로 6%~22%) 좌우 모서리의 하늘이 짙은 보라/남색
+ *     (B > R, B > G + 25, R < 80, G < 50, B 55~150) — 그림자 보라 불꽃이 하늘을 물들인다.
+ *  b) 가운데 왼쪽 동작 버튼 자리(세로 58%~67%, 가로 18%~40%)에 분홍/살구빛 '정화' 버튼.
+ *     일반 포켓몬은 연두색 '강화' 버튼이므로, 초록 버튼이 보이면 그림자가 아니다.
+ * OCR에 '정화' 버튼 글자나 '그림자'/'Shadow'가 보이면 그쪽을 우선한다.
+ * (쌔비냥 같은 일반 악 타입 화면은 어두운 갈색·검정 하늘 + 따뜻한 주황 지평선 + 초록 강화 버튼이다.)
  */
 object VisualFeatureDetector {
 
-    data class ShinyResult(
+    data class ShadowResult(
         val detected: Boolean,
         val confidence: Double,
-        val sparkleClusters: Int,
-        val brightSparsePixels: Int
+        /** 상단 좌우 모서리에서 짙은 보라 하늘 픽셀 비율. */
+        val purpleSkyFraction: Double,
+        /** 동작 버튼 자리에서 분홍/살구빛 '정화' 버튼 픽셀 비율. */
+        val salmonButtonFraction: Double,
+        /** 동작 버튼 자리에서 연두색 '강화' 버튼 픽셀 비율. */
+        val greenButtonFraction: Double,
+        /** OCR 문구('정화'/'그림자'/'Shadow')로 판정했는지. */
+        val fromOcr: Boolean = false
     ) {
         val label: String
-            get() = if (detected) "✨ 이로치 추정 (별빛 ${sparkleClusters}개)" else "이로치 신호 없음"
+            get() = if (detected) "👤 그림자 추정 (보라 하늘·정화 버튼)" else "그림자 신호 없음"
     }
 
-    data class BackgroundResult(
-        val special: Boolean,
-        val confidence: Double,
-        val edgeScore: Double,
-        val hueClusters: Int,
-        val luminanceSpread: Double
-    ) {
-        val label: String
-            get() = if (special) "🖼️ 특별배경 추정" else "일반 배경"
-    }
+    // ------------------------------------------------------------ shadow
 
-    // ------------------------------------------------------------ shiny
+    /** 짙은 보라/남색 그림자 하늘 픽셀. */
+    private fun isPurpleShadowSky(r: Int, g: Int, b: Int): Boolean =
+        b > r && b > g + 25 && r < 80 && g < 50 && b in 55..150
 
-    /** 이로치 별빛 후보: 아주 밝고(V>=0.88) 살짝 금빛이 도는 픽셀. */
-    private fun sparklePixel(p: Int): Boolean {
-        val r = (p shr 16) and 0xFF
-        val g = (p shr 8) and 0xFF
-        val b = p and 0xFF
-        val mx = max(r, max(g, b))
-        if (mx < 224) return false
-        // 금빛: 파랑보다 빨강이 확실히 높다. (게임 UI의 순백 글자는 r≈b라 여기서 걸러진다)
-        return r - b >= 10 && g >= b
-    }
+    /** 분홍/살구빛 '정화' 버튼 픽셀. */
+    private fun isSalmonButton(r: Int, g: Int, b: Int): Boolean =
+        r >= 170 && r - g >= 30 && g - b >= 15 && b >= 70 && r - b >= 45
 
-    fun detectShiny(pixels: IntArray, width: Int, height: Int): ShinyResult {
+    /** 연두색 '강화' 버튼 픽셀. */
+    private fun isGreenButton(r: Int, g: Int, b: Int): Boolean =
+        g >= 150 && g - r >= 15 && g - b >= 40
+
+    /**
+     * 그림자 여부 판정. [ocrShadow]가 true(OCR에 '정화'/'그림자'/'Shadow')면 픽셀과 무관하게
+     * 그림자로 본다. 아니면 보라 하늘 + (분홍 정화 버튼 / 초록 강화 버튼 없음)일 때만 그림자다.
+     */
+    fun detectShadow(
+        pixels: IntArray,
+        width: Int,
+        height: Int,
+        ocrShadow: Boolean = false
+    ): ShadowResult {
         if (width < 24 || height < 24 || pixels.size < width * height) {
-            return ShinyResult(false, 0.0, 0, 0)
-        }
-        val top = (height * 0.10).toInt().coerceIn(0, height - 1)
-        val bottom = (height * 0.45).toInt().coerceIn(top + 1, height)
-        val left = (width * 0.06).toInt().coerceIn(0, width - 1)
-        val right = (width * 0.94).toInt().coerceIn(left + 1, width)
-
-        // 빠르게 보기 위해 최대 320px 폭으로 샘플링한다.
-        val step = max(1, (right - left) / 320)
-        val cols = (right - left + step - 1) / step
-        val rows = ((bottom - top) + step - 1) / step
-        if (cols < 12 || rows < 12) return ShinyResult(false, 0.0, 0, 0)
-
-        val bright = BooleanArray(cols * rows)
-        var brightCount = 0
-        for (j in 0 until rows) {
-            val y = top + j * step
-            if (y >= bottom) break
-            for (i in 0 until cols) {
-                val x = left + i * step
-                if (x >= right) break
-                if (sparklePixel(pixels[y * width + x])) {
-                    bright[j * cols + i] = true
-                    brightCount++
-                }
-            }
-        }
-        if (brightCount == 0) return ShinyResult(false, 0.0, 0, 0)
-
-        // 흰 카드/큰 밝은 면적은 별이 아니다: 후보가 영역의 6%를 넘으면 신뢰하지 않는다.
-        val area = cols * rows
-        if (brightCount > area * 0.06) {
-            return ShinyResult(false, 0.0, 0, brightCount)
+            return ShadowResult(ocrShadow, if (ocrShadow) 1.0 else 0.0, 0.0, 0.0, 0.0, ocrShadow)
         }
 
-        // 4방향 연결 요소로 '별' 덩어리를 센다. 너무 크거나(카드·띠) 네모난(글자) 것은 제외.
-        val visited = BooleanArray(bright.size)
-        val queue = IntArray(bright.size)
-        var clusters = 0
-        for (start in bright.indices) {
-            if (!bright[start] || visited[start]) continue
-            var head = 0
-            var tail = 0
-            queue[tail++] = start
-            visited[start] = true
-            var size = 0
-            var minI = Int.MAX_VALUE
-            var maxI = -1
-            var minJ = Int.MAX_VALUE
-            var maxJ = -1
-            fun visit(n: Int) {
-                if (n < 0 || n >= bright.size) return
-                if (!bright[n] || visited[n]) return
-                visited[n] = true
-                queue[tail++] = n
-            }
-            while (head < tail) {
-                val cur = queue[head++]
-                size++
-                val ci = cur % cols
-                val cj = cur / cols
-                if (ci < minI) minI = ci
-                if (ci > maxI) maxI = ci
-                if (cj < minJ) minJ = cj
-                if (cj > maxJ) maxJ = cj
-                if (ci > 0) visit(cur - 1)
-                if (ci < cols - 1) visit(cur + 1)
-                if (cj > 0) visit(cur - cols)
-                if (cj < rows - 1) visit(cur + cols)
-            }
-            val boxW = maxI - minI + 1
-            val boxH = maxJ - minJ + 1
-            if (size in 6..600 && boxW <= 44 && boxH <= 44) clusters++
-        }
-
-        val detected = clusters in 3..14
-        val confidence = when {
-            !detected -> 0.0
-            clusters >= 6 -> 1.0
-            clusters == 5 -> 0.85
-            clusters == 4 -> 0.7
-            else -> 0.55
-        }
-        return ShinyResult(detected, confidence, clusters, brightCount)
-    }
-
-    // ------------------------------------------------------------ background
-
-    fun detectBackground(pixels: IntArray, width: Int, height: Int): BackgroundResult {
-        if (width < 40 || height < 40 || pixels.size < width * height) {
-            return BackgroundResult(false, 0.0, 0.0, 0, 0.0)
-        }
-        val top = (height * 0.08).toInt().coerceIn(0, height - 1)
-        val bottom = (height * 0.28).toInt().coerceIn(top + 1, height)
-        // 좌우 가장자리와 가운데(포켓몬)를 모두 피한 두 개의 세로 띠.
-        val bands = listOf(
-            (width * 0.08).toInt().coerceIn(0, width - 2) to (width * 0.30).toInt().coerceIn(1, width - 1),
-            (width * 0.70).toInt().coerceIn(0, width - 2) to (width * 0.92).toInt().coerceIn(1, width - 1)
-        )
-
-        var lumaSum = 0.0
-        var lumaSqSum = 0.0
-        var samples = 0
-        var edgeSum = 0.0
-        var edgePairs = 0
-        var hueMask = IntArray(12)
-
-        val yStep = max(1, (bottom - top) / 60)
-        for ((bx0, bx1) in bands) {
-            if (bx1 - bx0 < 8) continue
-            val xStep = max(1, (bx1 - bx0) / 80)
-            var y = top
-            while (y < bottom) {
-                var x = bx0
-                var prevLuma = -1.0
-                while (x < bx1) {
+        // a) 상단 좌우 모서리 하늘. 오른쪽 위는 즐겨찾기 별(흰 원)이 걸치므로 세로 12%부터 본다.
+        var purpleCount = 0
+        var skySamples = 0
+        fun scanSky(x0f: Double, x1f: Double, y0f: Double, y1f: Double, nx: Int, ny: Int) {
+            val x0 = (width * x0f).toInt().coerceIn(0, width - 1)
+            val x1 = ceilInt(width * x1f).coerceIn(x0 + 1, width)
+            val y0 = (height * y0f).toInt().coerceIn(0, height - 1)
+            val y1 = ceilInt(height * y1f).coerceIn(y0 + 1, height)
+            for (j in 0 until ny) {
+                val y = y0 + ((y1 - y0) * (j * 2 + 1)) / (ny * 2)
+                for (i in 0 until nx) {
+                    val x = x0 + ((x1 - x0) * (i * 2 + 1)) / (nx * 2)
                     val p = pixels[y * width + x]
                     val r = (p shr 16) and 0xFF
                     val g = (p shr 8) and 0xFF
                     val b = p and 0xFF
-                    val luma = (0.299 * r + 0.587 * g + 0.114 * b) / 255.0
-                    lumaSum += luma
-                    lumaSqSum += luma * luma
-                    samples++
-                    if (prevLuma >= 0.0) {
-                        edgeSum += abs(luma - prevLuma)
-                        edgePairs++
-                    }
-                    prevLuma = luma
-                    hueMask[hueBucket(r, g, b)]++
-                    x += xStep
+                    skySamples++
+                    if (isPurpleShadowSky(r, g, b)) purpleCount++
                 }
-                y += yStep
             }
         }
-        if (samples < 64) return BackgroundResult(false, 0.0, 0.0, 0, 0.0)
+        scanSky(0.0, 0.22, 0.06, 0.22, 36, 24)
+        scanSky(0.78, 1.0, 0.12, 0.22, 36, 24)
+        val purpleFraction = if (skySamples > 0) purpleCount.toDouble() / skySamples else 0.0
 
-        val mean = lumaSum / samples
-        val variance = (lumaSqSum / samples) - (mean * mean)
-        val spread = sqrt(max(0.0, variance))
-        val edgeScore = if (edgePairs > 0) edgeSum / edgePairs else 0.0
-        val significant = (samples * 0.02).toInt().coerceAtLeast(1)
-        val hueClusters = hueMask.count { it >= significant }
-
-        val special = when {
-            edgeScore >= 0.12 -> true
-            hueClusters >= 5 && edgeScore >= 0.04 -> true
-            spread >= 0.16 && edgeScore >= 0.05 -> true
-            else -> false
+        // b) 가운데 왼쪽 동작 버튼 자리(강화/정화).
+        var salmonCount = 0
+        var greenCount = 0
+        var buttonSamples = 0
+        val bx0 = (width * 0.18).toInt().coerceIn(0, width - 1)
+        val bx1 = ceilInt(width * 0.40).coerceIn(bx0 + 1, width)
+        val by0 = (height * 0.58).toInt().coerceIn(0, height - 1)
+        val by1 = ceilInt(height * 0.67).coerceIn(by0 + 1, height)
+        for (j in 0 until 16) {
+            val y = by0 + ((by1 - by0) * (j * 2 + 1)) / 32
+            for (i in 0 until 40) {
+                val x = bx0 + ((bx1 - bx0) * (i * 2 + 1)) / 80
+                val p = pixels[y * width + x]
+                val r = (p shr 16) and 0xFF
+                val g = (p shr 8) and 0xFF
+                val b = p and 0xFF
+                buttonSamples++
+                if (isSalmonButton(r, g, b)) salmonCount++
+                if (isGreenButton(r, g, b)) greenCount++
+            }
         }
+        val salmonFraction = if (buttonSamples > 0) salmonCount.toDouble() / buttonSamples else 0.0
+        val greenFraction = if (buttonSamples > 0) greenCount.toDouble() / buttonSamples else 0.0
+
+        val purpleSky = purpleFraction >= 0.40
+        val salmonButton = salmonFraction >= 0.08
+        val greenButton = greenFraction >= 0.08
+        // 초록 '강화' 버튼이 뚜렷하면 보라 하늘이 있어도 그림자가 아니다.
+        val visualShadow = purpleSky && (salmonButton || !greenButton)
+        val detected = ocrShadow || visualShadow
         val confidence = when {
-            !special -> 0.0
-            edgeScore >= 0.25 -> 1.0
-            edgeScore >= 0.18 -> 0.85
-            hueClusters >= 7 -> 0.75
-            else -> 0.55
+            ocrShadow -> 1.0
+            visualShadow && salmonButton -> 0.95
+            visualShadow -> 0.75
+            else -> 0.0
         }
-        return BackgroundResult(special, confidence, edgeScore, hueClusters, spread)
+        return ShadowResult(
+            detected = detected,
+            confidence = confidence,
+            purpleSkyFraction = purpleFraction,
+            salmonButtonFraction = salmonFraction,
+            greenButtonFraction = greenFraction,
+            fromOcr = ocrShadow
+        )
     }
 
-    /** 색상환을 12칸으로 나눈 버킷. 채도가 낮은(회색/흰색) 픽셀은 0번. */
-    private fun hueBucket(r: Int, g: Int, b: Int): Int {
-        val mx = max(r, max(g, b))
-        val mn = min(r, min(g, b))
-        if (mx - mn < 24) return 0
-        val hue: Double = when (mx) {
-            r -> (60.0 * ((g - b).toDouble() / (mx - mn)) + 360.0) % 360.0
-            g -> 60.0 * ((b - r).toDouble() / (mx - mn)) + 120.0
-            else -> 60.0 * ((r - g).toDouble() / (mx - mn)) + 240.0
-        }
-        return ((hue / 30.0).toInt()).coerceIn(0, 11)
-    }
+    private fun ceilInt(v: Double): Int = kotlin.math.ceil(v).toInt()
 
     // ------------------------------------------------------------ OCR helpers
 
     private val shinyKeywords = listOf("이로치", "반짝", "shiny")
 
-    /** OCR 텍스트에 이로치 표시가 있는지. */
+    /** OCR 텍스트에 이로치 표시가 있는지(픽셀 추정 없음). */
     fun shinyKeywordIn(text: String?): Boolean {
         if (text.isNullOrBlank()) return false
         val lower = text.lowercase()
         return shinyKeywords.any { lower.contains(it) } || text.contains("✨")
+    }
+
+    private val backgroundKeywords = listOf(
+        "스페셜배경", "특별배경", "specialbackground", "special background"
+    )
+
+    /** OCR 텍스트에 특별배경 문구가 있는지(픽셀 추정 없음). */
+    fun specialBackgroundKeywordIn(text: String?): Boolean {
+        if (text.isNullOrBlank()) return false
+        val lower = text.lowercase()
+        val compact = lower.filterNot { it.isWhitespace() }
+        return backgroundKeywords.any { lower.contains(it) || compact.contains(it.filterNot { c -> c.isWhitespace() }) }
+    }
+
+    /** OCR에 '정화' 버튼 글자가 보이는지. '정화된'(정화 후 일반 포켓몬)은 제외한다. */
+    fun purifyKeywordIn(text: String?): Boolean {
+        if (text.isNullOrBlank()) return false
+        val withoutPurified = text.replace("정화된", " ").replace("정화 되", " ")
+        if (withoutPurified.contains("정화")) return true
+        val lower = withoutPurified.lowercase()
+        return lower.contains("purify")
+    }
+
+    /** OCR에 그림자 단서('정화' 버튼, '그림자', 'Shadow')가 있는지. */
+    fun shadowKeywordIn(text: String?): Boolean {
+        if (text.isNullOrBlank()) return false
+        if (purifyKeywordIn(text)) return true
+        if (text.replace("정화된", " ").contains("그림자")) return true
+        val lower = text.lowercase()
+        return lower.contains("shadow")
     }
 
     private val regionKeywords = linkedMapOf(
@@ -264,5 +198,79 @@ object VisualFeatureDetector {
             if (lower.contains(key)) return label
         }
         return null
+    }
+
+    // ------------------------------------------------------------ Korean types
+
+    /** 게임 화면의 한국어 타입 이름 → 내부 타입 id(PvPoke 표기). */
+    val KOREAN_TYPE_IDS: Map<String, String> = linkedMapOf(
+        "노말" to "normal",
+        "불꽃" to "fire",
+        "물" to "water",
+        "풀" to "grass",
+        "전기" to "electric",
+        "얼음" to "ice",
+        "격투" to "fighting",
+        "독" to "poison",
+        "땅" to "ground",
+        "비행" to "flying",
+        "에스퍼" to "psychic",
+        "벌레" to "bug",
+        "바위" to "rock",
+        "고스트" to "ghost",
+        "드래곤" to "dragon",
+        "악" to "dark",
+        "강철" to "steel",
+        "페어리" to "fairy"
+    )
+
+    private val typeAlternation = KOREAN_TYPE_IDS.keys.sortedByDescending { it.length }.joinToString("|")
+
+    /**
+     * 한 줄이 타입 이름만으로 이루어졌는지 본다: "풀", "풀 / 독", "얼음/강철" 등.
+     * 타입 이름이 아니거나 3개 이상이면 null.
+     */
+    private fun typeTokensInLine(line: String): List<String>? {
+        val trimmed = line.trim()
+        if (trimmed.isEmpty()) return null
+        val parts = trimmed.split(Regex("\\s*[/|·ㆍ,]\\s*|\\s+"))
+            .map { it.trim().trim('-', '–', '—', '•', ':', '*') }
+            .filter { it.isNotEmpty() }
+        if (parts.isEmpty() || parts.size > 2) return null
+        val ids = ArrayList<String>(2)
+        for (p in parts) {
+            val id = KOREAN_TYPE_IDS[p] ?: return null
+            if (id !in ids) ids.add(id)
+        }
+        return ids
+    }
+
+    /** OCR 줄들 중 타입 이름만 있는 줄에서 타입 id를 읽는다(최대 2개). */
+    fun typesInLines(lines: List<String>): List<String> {
+        val out = ArrayList<String>(2)
+        for (line in lines) {
+            val ids = typeTokensInLine(line) ?: continue
+            for (id in ids) if (id !in out) out.add(id)
+            if (out.size >= 2) break
+        }
+        return out.take(2)
+    }
+
+    /**
+     * OCR 전체 텍스트에서 타입 id를 읽는다.
+     * 먼저 줄 전체가 타입 이름인 경우를 보고, 없으면 "풀 / 독"처럼 글자가 섞인 줄의
+     * `타입 / 타입` 패턴을 보조로 찾는다.
+     */
+    fun typesInText(text: String?): List<String> {
+        if (text.isNullOrBlank()) return emptyList()
+        val lines = text.split('\n')
+        val strict = typesInLines(lines)
+        if (strict.isNotEmpty()) return strict
+        val pairRegex = Regex("($typeAlternation)\\s*[/|·]\\s*($typeAlternation)")
+        val m = pairRegex.find(text) ?: return emptyList()
+        val out = ArrayList<String>(2)
+        KOREAN_TYPE_IDS[m.groupValues[1]]?.let { out.add(it) }
+        KOREAN_TYPE_IDS[m.groupValues[2]]?.let { if (it !in out) out.add(it) }
+        return out
     }
 }

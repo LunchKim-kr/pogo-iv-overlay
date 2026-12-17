@@ -11,6 +11,8 @@ data class PokemonMeta(
     val ko: String,
     val baseKo: String,
     val en: String,
+    /** PvPoke 타입 id(예: ["grass", "poison"]). OCR로 읽은 타입과 맞춰 지역폼을 고를 때 쓴다. */
+    val types: List<String> = emptyList(),
     val baseAtk: Int,
     val baseDef: Int,
     val baseSta: Int,
@@ -172,6 +174,13 @@ object PokemonDatabase {
                         if (s.isNotBlank()) aliasArr.add(s)
                     }
                 }
+                val typeArr = ArrayList<String>()
+                o.optJSONArray("types")?.let { ta ->
+                    for (j in 0 until ta.length()) {
+                        val s = ta.optString(j).lowercase(Locale.ROOT)
+                        if (s.isNotBlank() && s != "none" && s != "null") typeArr.add(s)
+                    }
+                }
                 list.add(
                     PokemonMeta(
                         speciesId = o.getString("speciesId"),
@@ -179,6 +188,7 @@ object PokemonDatabase {
                         ko = o.optString("ko"),
                         baseKo = o.optString("baseKo").ifEmpty { o.optString("ko") },
                         en = o.optString("en"),
+                        types = typeArr,
                         baseAtk = o.optInt("atk"),
                         baseDef = o.optInt("def"),
                         baseSta = o.optInt("sta"),
@@ -361,6 +371,49 @@ object PokemonDatabase {
     fun formByLabel(meta: PokemonMeta, label: String): PokemonMeta? =
         formOptions(meta).firstOrNull { formLabelOf(it) == label }
 
+    /**
+     * OCR로 읽은 타입 목록과 정확히 일치하는 같은 도감 번호의 폼을 찾는다.
+     * 예) '식스테일'로 읽혔지만 화면 타입이 얼음이면 알로라 식스테일,
+     *     '나옹'인데 타입이 악이면 알로라 나옹, 강철이면 가라르 나옹.
+     * 메가·그림자 폼은 타입이 달라질 수 있어 후보에서 빼고, 현재 폼 → 지역폼 → 기본폼 순으로 고른다.
+     * 일치하는 폼이 없으면 null(현재 폼 유지).
+     */
+    fun matchFormByTypes(meta: PokemonMeta, typeIds: List<String>): PokemonMeta? {
+        if (typeIds.isEmpty()) return null
+        ensureAutoLoaded()
+        val target = typeIds.map { it.lowercase(Locale.ROOT) }.filter { it.isNotBlank() && it != "none" }.toSet()
+        if (target.isEmpty()) return null
+        val sameDex = byDex[meta.dex] ?: return null
+        val candidates = sameDex.filter { !it.mega && !it.shadow && it.types.isNotEmpty() }
+        val matches = candidates.filter { it.types.toSet() == target }
+        if (matches.isEmpty()) return null
+        val regionPrefix = REGION_FORM_LABELS.firstOrNull { meta.ko.contains("$it ") }
+        val chosen = matches.firstOrNull { it.speciesId == meta.speciesId }
+            ?: matches.firstOrNull { regionPrefix != null && formLabelOf(it) == regionPrefix }
+            ?: matches.firstOrNull { it.defaultForm && formLabelOf(it) == FORM_NORMAL }
+            ?: matches.firstOrNull { formLabelOf(it) != FORM_OTHER }
+            ?: matches.first()
+        return if (meta.shadow) shadowFormOf(chosen) ?: chosen else chosen
+    }
+
+    /**
+     * 같은 도감 번호의 그림자 폼(예: 이상해씨 → 그림자 이상해씨, 알로라 식스테일 → 그림자 알로라 식스테일).
+     * 그림자 폼이 데이터에 없거나 메가 폼이면 null.
+     */
+    fun shadowFormOf(meta: PokemonMeta): PokemonMeta? {
+        if (meta.shadow) return meta
+        if (meta.mega) return null
+        ensureAutoLoaded()
+        val sameDex = byDex[meta.dex] ?: return null
+        val regionPrefix = REGION_FORM_LABELS.firstOrNull { meta.ko.startsWith("$it ") }
+        val shadowName = if (regionPrefix != null) "$FORM_SHADOW $regionPrefix ${meta.baseKo}" else "$FORM_SHADOW ${meta.baseKo}"
+        return sameDex.firstOrNull { it.shadow && !it.mega && it.ko == shadowName }
+            ?: sameDex.firstOrNull {
+                it.shadow && !it.mega &&
+                    (regionPrefix == null || it.ko.startsWith("$FORM_SHADOW $regionPrefix "))
+            }
+    }
+
     // ------------------------------------------------------------ name matching
 
     private val NOISE_WORDS = listOf("그림자", "정화된", "정화", "shadow", "purified")
@@ -419,11 +472,24 @@ object PokemonDatabase {
      * matching against all Korean/English names (and aliases).
      *
      * [formHint]가 주우면(예: 화면에 '알로라'가 보임) 같은 도감 번호의 해당 폼으로 바꿔 돌려준다.
+     * [typeIds]가 있으면(화면에 보인 한국어 타입) 그 타입과 맞는 폼으로 자동으로 골라 준다.
+     * [shadow]가 true면 같은 폼의 그림자 버전으로 바꿔 준다.
      */
-    fun findByNameLines(rawLines: List<String>, formHint: String? = null): PokemonMeta? {
-        val found = findByNameLinesExact(rawLines) ?: return null
-        val hint = formHint?.takeIf { it.isNotBlank() } ?: return found
-        return formByLabel(found, hint) ?: found
+    fun findByNameLines(
+        rawLines: List<String>,
+        formHint: String? = null,
+        typeIds: List<String> = emptyList(),
+        shadow: Boolean = false
+    ): PokemonMeta? {
+        val found0 = findByNameLinesExact(rawLines) ?: return null
+        var found = formHint?.takeIf { it.isNotBlank() }?.let { formByLabel(found0, it) ?: found0 } ?: found0
+        if (typeIds.isNotEmpty()) {
+            matchFormByTypes(found, typeIds)?.let { found = it }
+        }
+        if (shadow) {
+            shadowFormOf(found)?.let { found = it }
+        }
+        return found
     }
 
     private fun findByNameLinesExact(rawLines: List<String>): PokemonMeta? {
