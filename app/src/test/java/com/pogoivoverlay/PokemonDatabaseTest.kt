@@ -1,6 +1,7 @@
 package com.pogoivoverlay
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -257,5 +258,59 @@ class PokemonDatabaseTest {
         assertEquals("B", dragoniteMaster.tier)
 
         assertNotNull(PokemonDatabase.rankingUpdatedAtLabel())
+    }
+
+    // ------------------------------------------------------------ 대표색(이로치) 필드 (v2.2.2)
+
+    @Test
+    fun shinyDistinctEntriesAlwaysCarryBothRepresentativeColors() {
+        val db = PokemonDatabase.all
+        val distinct = db.filter { it.shinyDistinct }
+        assertTrue("색 차이가 큰 종이 충분히 있어야 한다: ${distinct.size}", distinct.size >= 400)
+        for (m in distinct) {
+            assertNotNull("${m.speciesId} nRgb", m.normalRgb)
+            assertNotNull("${m.speciesId} sRgb", m.shinyRgb)
+            assertTrue(m.normalRgb!! in 0..0xFFFFFF)
+            assertTrue(m.shinyRgb!! in 0..0xFFFFFF)
+            // 그림자 폼은 보라 오라 때문에 색 추정 대상이 아니다.
+            assertFalse(m.speciesId, m.shadow)
+        }
+    }
+
+    @Test
+    fun colorsAreOnlyStoredForDistinctSpecies() {
+        val db = PokemonDatabase.all
+        val withColors = db.filter { it.normalRgb != null || it.shinyRgb != null }
+        assertEquals(db.filter { it.shinyDistinct }.map { it.speciesId }, withColors.map { it.speciesId })
+        // 파일 크기를 위해 shinyDistinct가 아닌 종에는 색을 저장하지 않는다.
+        assertTrue(db.filter { !it.shinyDistinct }.all { it.normalRgb == null && it.shinyRgb == null })
+    }
+
+    @Test
+    fun knownDistinctAndIndistinctShiniesMatchTheBrief() {
+        val db = PokemonDatabase.all.associateBy { it.speciesId }
+        // 눈에 띄게 색이 바뀌는 이로치.
+        assertTrue(db.getValue("gyarados").shinyDistinct)
+        assertTrue(db.getValue("charizard").shinyDistinct)
+        assertTrue(db.getValue("kyogre").shinyDistinct)
+        assertTrue(db.getValue("magikarp").shinyDistinct)
+        // 거의 그대로인 이로치(오인식 방지).
+        assertFalse(db.getValue("gengar").shinyDistinct)
+        assertFalse(db.getValue("zapdos").shinyDistinct)
+        assertFalse(db.getValue("pikachu").shinyDistinct)
+        assertFalse(db.getValue("bulbasaur").shinyDistinct)
+    }
+
+    @Test
+    fun representativeColorsAreFarApartWhereStored() {
+        for (m in PokemonDatabase.all.filter { it.shinyDistinct }) {
+            val a = m.normalRgb!!
+            val b = m.shinyRgb!!
+            val dr = ((a shr 16) and 0xFF) - ((b shr 16) and 0xFF)
+            val dg = ((a shr 8) and 0xFF) - ((b shr 8) and 0xFF)
+            val db = (a and 0xFF) - (b and 0xFF)
+            val dist = kotlin.math.sqrt((dr * dr + dg * dg + db * db).toDouble())
+            assertTrue("${m.speciesId} 대표색 거리 $dist", dist >= 50.0)
+        }
     }
 }

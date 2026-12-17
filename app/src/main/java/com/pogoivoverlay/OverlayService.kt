@@ -101,6 +101,7 @@ class OverlayService : Service() {
     // ✨ 이로치 · 🖼️ 특별배경 · 지역폼 · 🏆 쇼케이스
     private var curIsShiny = false
     private var curShinyAuto = false
+    private var curShinyFromColor = false
     private var curHasBackground = false
     private var curBackgroundAuto = false
     private var curShadowAuto = false
@@ -454,6 +455,7 @@ class OverlayService : Service() {
     private fun toggleShiny() {
         curIsShiny = !curIsShiny
         curShinyAuto = false
+        curShinyFromColor = false
         val eval = updateCardUi()
         updateCurrentHistory(eval)
         toast(
@@ -982,6 +984,7 @@ class OverlayService : Service() {
         curOcrOk = analysis.ocrOk
         curIsShiny = analysis.isShiny
         curShinyAuto = analysis.isShiny
+        curShinyFromColor = analysis.shinyFromColor
         curHasBackground = analysis.hasBackground
         curBackgroundAuto = analysis.hasBackground
         curShadowAuto = analysis.isShadow
@@ -1130,7 +1133,11 @@ class OverlayService : Service() {
             notes.add(getString(R.string.card_unknown_meta))
         }
         if (curIsShiny && curShinyAuto) {
-            notes.add(getString(R.string.card_shiny_auto))
+            notes.add(
+                getString(
+                    if (curShinyFromColor) R.string.card_shiny_color else R.string.card_shiny_auto
+                )
+            )
         }
         if (curHasBackground && curBackgroundAuto) {
             notes.add(getString(R.string.card_background_auto))

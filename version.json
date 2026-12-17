@@ -1,6 +1,6 @@
 {
-  "versionCode": 5,
-  "versionName": "2.2.1",
+  "versionCode": 6,
+  "versionName": "2.2.2",
   "apkUrl": "https://github.com/LunchKim-kr/pogo-iv-overlay/releases/download/latest-build/app-debug.apk",
-  "notes": "타입 기반 지역폼 자동 구분, 그림자(보라 하늘·정화 버튼) 인식 개선, 이로치·배경 오인식 제거"
+  "notes": "포켓몬 대표색 비교 기반 이로치 자동 인식 추가 (색상 차이 큰 종 대상)"
 }

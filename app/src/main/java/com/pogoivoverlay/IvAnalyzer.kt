@@ -34,10 +34,12 @@ class IvAnalyzer : AutoCloseable {
         val barsDetected: Boolean,
         val barsFound: Int,
         val ocrOk: Boolean,
-        /** ✨ 이로치(OCR 문구 '이로치'/'Shiny'가 있을 때만). 픽셀 추정 없음. */
+        /** ✨ 이로치(OCR 문구 '이로치'/'Shiny' 또는 대표색 비교). */
         val isShiny: Boolean = false,
         /** 이로치 판단에 OCR 문구가 쓰였는지. */
         val shinyFromOcr: Boolean = false,
+        /** 이로치 판단에 대표색 비교가 쓰였는지(OCR 문구 없이 색으로만 추정). */
+        val shinyFromColor: Boolean = false,
         val shinyConfidence: Double = 0.0,
         /** 🖼️ 특별배경(OCR 문구 '스페셜 배경'이 있을 때만). 픽셀 추정 없음. */
         val hasBackground: Boolean = false,
@@ -106,8 +108,11 @@ class IvAnalyzer : AutoCloseable {
                 if (isShadow) picked = PokemonDatabase.shadowFormOf(picked) ?: picked
                 picked
             }
-        // 이로치·특별배경은 OCR에 명시적 문구가 있을 때만 true(픽셀 추정 제거).
-        val isShiny = shinyFromOcr
+        // 이로치: OCR 문구가 우선이고, 없으면 대표색 차이가 큰 종에 한해 색으로 보수적으로 추정한다.
+        // 특별배경은 예전처럼 OCR 문구가 있을 때만 true.
+        val shinyColor = detectShinyColor(bitmap, meta, isShadow)
+        val isShiny = shinyFromOcr || shinyColor.detected
+        val shinyFromColor = !shinyFromOcr && shinyColor.detected
         val hasBackground = backgroundFromOcr
         val heightM = ShowcaseCalculator.parseHeight(allText)
         val weightKg = ShowcaseCalculator.parseWeight(allText)
@@ -117,6 +122,7 @@ class IvAnalyzer : AutoCloseable {
         }
         val note = buildString {
             append(if (isShiny) "✨ 이로치 문구" else "이로치 문구 없음")
+            if (shinyFromColor) append(" · ✨ 색상 추정(").append((shinyColor.shinyCloserFraction * 100).toInt()).append("%)")
             append(" · ")
             append(if (hasBackground) "🖼️ 특별배경 문구" else "특별배경 문구 없음")
             append(" · ")
@@ -136,7 +142,12 @@ class IvAnalyzer : AutoCloseable {
             ocrOk = allText.isNotBlank(),
             isShiny = isShiny,
             shinyFromOcr = shinyFromOcr,
-            shinyConfidence = if (shinyFromOcr) 1.0 else 0.0,
+            shinyFromColor = shinyFromColor,
+            shinyConfidence = when {
+                shinyFromOcr -> 1.0
+                shinyFromColor -> 0.65
+                else -> 0.0
+            },
             hasBackground = hasBackground,
             backgroundConfidence = if (backgroundFromOcr) 1.0 else 0.0,
             isShadow = isShadow,
@@ -325,6 +336,44 @@ class IvAnalyzer : AutoCloseable {
             VisualFeatureDetector.detectShadow(pixels, bw, bh, ocrShadow)
         } catch (_: Throwable) {
             null
+        } finally {
+            try {
+                val toRecycle = scaled
+                if (toRecycle != null && toRecycle !== bitmap && !toRecycle.isRecycled) toRecycle.recycle()
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    /**
+     * 대표색 비교용 픽셀 분석. 화면 폭 480px로 줄여서 본다(그림자 감지와 같은 축소율).
+     * 실패하면 [VisualFeatureDetector.ShinyColorResult.NONE]을 돌려준다.
+     */
+    private fun detectShinyColor(
+        bitmap: Bitmap,
+        meta: PokemonMeta?,
+        isShadow: Boolean
+    ): VisualFeatureDetector.ShinyColorResult {
+        if (isShadow || meta == null || !meta.shinyDistinct) return VisualFeatureDetector.ShinyColorResult.NONE
+        val w = bitmap.width
+        val h = bitmap.height
+        if (w < 40 || h < 40) return VisualFeatureDetector.ShinyColorResult.NONE
+        val targetW = minOf(480, w)
+        var scaled: Bitmap? = null
+        return try {
+            val work = if (targetW == w) {
+                bitmap
+            } else {
+                val targetH = maxOf(1, Math.round(h * (targetW.toFloat() / w)))
+                Bitmap.createScaledBitmap(bitmap, targetW, targetH, true).also { scaled = it }
+            }
+            val bw = work.width
+            val bh = work.height
+            val pixels = IntArray(bw * bh)
+            work.getPixels(pixels, 0, bw, 0, 0, bw, bh)
+            VisualFeatureDetector.detectShinyByColor(pixels, bw, bh, meta, isShadow)
+        } catch (_: Throwable) {
+            VisualFeatureDetector.ShinyColorResult.NONE
         } finally {
             try {
                 val toRecycle = scaled

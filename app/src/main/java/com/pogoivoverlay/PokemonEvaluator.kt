@@ -28,7 +28,13 @@ data class PokemonMeta(
     val mega: Boolean = false,
     val defaultForm: Boolean = true,
     val baseAliasPriority: Int = 0,
-    val aliases: List<String> = emptyList()
+    val aliases: List<String> = emptyList(),
+    /** 일반(0xRRGGBB) 대표색. 색으로 이로치를 추정할 때만 쓰며, 대개 색 차이가 큰 종에만 있다. */
+    val normalRgb: Int? = null,
+    /** 이로치(0xRRGGBB) 대표색. [shinyDistinct]가 true일 때만 채워진다. */
+    val shinyRgb: Int? = null,
+    /** 일반/이로치 대표색 차이가 커서 색으로 이로치를 추정해도 되는 종인지. */
+    val shinyDistinct: Boolean = false
 ) {
     val displayName: String get() = ko
     val raidTier: String get() = PokemonDatabase.raidTierFor(baseAtk)
@@ -202,7 +208,10 @@ object PokemonDatabase {
                         mega = o.optBoolean("mega"),
                         defaultForm = o.optBoolean("defaultForm", true),
                         baseAliasPriority = o.optInt("baseAliasPriority", 1),
-                        aliases = aliasArr
+                        aliases = aliasArr,
+                        normalRgb = if (o.has("nRgb")) o.optInt("nRgb", -1).takeIf { it in 0..0xFFFFFF } else null,
+                        shinyRgb = if (o.has("sRgb")) o.optInt("sRgb", -1).takeIf { it in 0..0xFFFFFF } else null,
+                        shinyDistinct = o.optBoolean("shinyDistinct", false)
                     )
                 )
             }

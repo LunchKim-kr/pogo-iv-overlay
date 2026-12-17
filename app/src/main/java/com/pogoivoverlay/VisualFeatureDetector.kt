@@ -11,6 +11,14 @@ import kotlin.math.max
  * 그래서 이로치/특별배경은 OCR에 명시적 문구가 있을 때만 true이고(기본 false),
  * 결과 카드의 1탭 토글 칩(✨ 이로치 · 🖼️ 배경)으로 사용자가 직접 켤 수 있다.
  *
+ * v2.2.2는 예외적으로 **대표색 차이가 큰 종에만** 색상 이로치 추정을 되살렸다.
+ * pokemon_db.json의 `nRgb`/`sRgb`(PokéAPI 일반·이로치 스프라이트 대표색)가 서로
+ * 뚜렷하게 다르고 `shinyDistinct = true`인 종만 대상이고(1,754종 중 504종),
+ * 그림자 화면은 보라 오라가 스프라이트를 물들이므로 항상 제외하며,
+ * 하늘 배경색·흰 카드·검은 외곽선을 뺀 스프라이트 픽셀이 이로치 기준색에
+ * **뚜렷하게 더 가까울 때만** true다. 조금이라도 애매하면 false로 남겨 오인식을 막는다
+ * (Gengar·Zapdos·Pikachu·Bulbasaur 처럼 이로치가 거의 같은 종은 데이터에서 아예 제외).
+ *
  * 그림자(그림자 포켓몬)는 실제 평가 화면의 두 특징을 함께 본다.
  *  a) 화면 위쪽(세로 6%~22%) 좌우 모서리의 하늘이 짙은 보라/남색
  *     (B > R, B > G + 25, R < 80, G < 50, B 55~150) — 그림자 보라 불꽃이 하늘을 물들인다.
@@ -137,6 +145,224 @@ object VisualFeatureDetector {
     }
 
     private fun ceilInt(v: Double): Int = kotlin.math.ceil(v).toInt()
+
+    // ------------------------------------------------------------ shiny (대표색)
+
+    /**
+     * 색으로 이로치를 추정한 결과. [detected]가 true일 때만 이로치로 본다.
+     */
+    data class ShinyColorResult(
+        val detected: Boolean,
+        /** 스프라이트 영역에서 배경·흰 카드·검은 외곽선을 뺀 픽셀 수. */
+        val foregroundPixels: Int,
+        /** 이로치 기준색에 뚜렷하게 가까운 픽셀 비율. */
+        val shinyCloserFraction: Double,
+        /** 이로치 기준색에 **절대적으로도** 가까운(가중 거리 85 이하) 픽셀 비율. */
+        val shinyNearFraction: Double,
+        /** 일반 기준색에 뚜렷하게 가까운 픽셀 비율. */
+        val normalCloserFraction: Double,
+        /** 두 기준색 사이의 RGB 거리. 데이터가 이상하면 감지를 포기하는 데 쓴다. */
+        val referenceDistance: Double
+    ) {
+        companion object {
+            val NONE = ShinyColorResult(false, 0, 0.0, 0.0, 0.0, 0.0)
+        }
+    }
+
+    /** 한 픽셀이 다른 기준색보다 이만큼(가중 거리) 더 가까워야 "뚜렷하다"고 본다. */
+    private const val SHINY_MARGIN = 46.0
+
+    /** 스프라이트 영역에서 이 정도 픽셀이 모여야 판정한다(너무 적으면 화면이 아닐 수 있다). */
+    private const val MIN_SHINY_FOREGROUND = 220
+
+    /** 이로치 기준색 우세 비율 하한·일반 기준색 우세 비율 상한·기준색 최소 거리. */
+    private const val MIN_SHINY_FRACTION = 0.45
+    private const val MAX_NORMAL_FRACTION = 0.18
+    private const val MIN_REFERENCE_DISTANCE = 50.0
+
+    /**
+     * 이로치 기준색에 "절대적으로" 닮은 픽셀의 한계(색도 거리/밝기 무관 RGB 거리)와 비율 하한.
+     * 상대 비교만 하면, 기준색이 회색·검정처럼 무채색인 종에서 전혀 다른 색(예: 초록 포켓몬)이
+     * "일반색보다 이로치색에 가깝다"는 이유로 잘못 잡힌다. 그래서 실제로 이로치 색과
+     * 닮은 픽셀이 충분히 있어야만 이로치로 본다. 게임 모델은 스프라이트와 조명이 달라
+     * 밝기가 어긋날 수 있으므로, 색도(色度)가 같으면 밝기가 달라도 인정한다.
+     */
+    private const val SHINY_NEAR_RGB = 60.0
+    private const val SHINY_NEAR_CHROMA = 0.13
+    private const val MIN_SHINY_NEAR_FRACTION = 0.40
+
+    private fun rgbDistance(a: Int, b: Int): Double {
+        val dr = ((a shr 16) and 0xFF) - ((b shr 16) and 0xFF)
+        val dg = ((a shr 8) and 0xFF) - ((b shr 8) and 0xFF)
+        val db = (a and 0xFF) - (b and 0xFF)
+        return kotlin.math.sqrt((dr * dr + dg * dg + db * db).toDouble())
+    }
+
+    /** 색상환 거리(0~180도). 둘 중 하나가 거의 무채색이면 0. */
+    private fun hueDistance(r: Int, g: Int, b: Int, rr: Int, gg: Int, bb: Int): Double {
+        val mx = maxOf(r, g, b)
+        val mn = minOf(r, g, b)
+        val mx2 = maxOf(rr, gg, bb)
+        val mn2 = minOf(rr, gg, bb)
+        if (mx - mn < 28 || mx2 - mn2 < 28) return 0.0
+        var h1 = 0.0
+        var h2 = 0.0
+        when (mx) {
+            r -> h1 = 60.0 * ((g - b).toDouble() / (mx - mn)) + 0.0
+            g -> h1 = 60.0 * ((b - r).toDouble() / (mx - mn)) + 120.0
+            else -> h1 = 60.0 * ((r - g).toDouble() / (mx - mn)) + 240.0
+        }
+        when (mx2) {
+            rr -> h2 = 60.0 * ((gg - bb).toDouble() / (mx2 - mn2)) + 0.0
+            gg -> h2 = 60.0 * ((bb - rr).toDouble() / (mx2 - mn2)) + 120.0
+            else -> h2 = 60.0 * ((rr - gg).toDouble() / (mx2 - mn2)) + 240.0
+        }
+        if (h1 < 0) h1 += 360.0
+        if (h2 < 0) h2 += 360.0
+        val d = kotlin.math.abs(h1 - h2)
+        return if (d > 180.0) 360.0 - d else d
+    }
+
+    /** RGB 거리 + 색상 거리(가중). 색조가 어긋나면 더 멀게 본다. */
+    private fun colorDistance(r: Int, g: Int, b: Int, ref: Int): Double {
+        val rr = (ref shr 16) and 0xFF
+        val gg = (ref shr 8) and 0xFF
+        val bb = ref and 0xFF
+        val dr = r - rr
+        val dg = g - gg
+        val db = b - bb
+        val rgb = kotlin.math.sqrt((dr * dr + dg * dg + db * db).toDouble())
+        return rgb + hueDistance(r, g, b, rr, gg, bb) * 0.7
+    }
+
+    /** 밝기를 무시한 색도(色度) 거리. 0에 가까울수록 같은 색계열이다. */
+    private fun chromaticityDistance(r: Int, g: Int, b: Int, ref: Int): Double {
+        val rr = (ref shr 16) and 0xFF
+        val gg = (ref shr 8) and 0xFF
+        val bb = ref and 0xFF
+        val s1 = (r + g + b).toDouble()
+        val s2 = (rr + gg + bb).toDouble()
+        if (s1 < 45.0 || s2 < 45.0) return 1.0
+        val dr = r / s1 - rr / s2
+        val dg = g / s1 - gg / s2
+        val db = b / s1 - bb / s2
+        return kotlin.math.sqrt(dr * dr + dg * dg + db * db)
+    }
+
+    /** 이로치 기준색과 실제로 닮은 픽셀인지(밝기 차이는 인정). */
+    private fun isNearShiny(r: Int, g: Int, b: Int, ref: Int): Boolean =
+        rgbDistance(((r shl 16) or (g shl 8) or b), ref) <= SHINY_NEAR_RGB ||
+            chromaticityDistance(r, g, b, ref) <= SHINY_NEAR_CHROMA
+
+    /** 흰 카드·글자·CP 호 같은 거의 흰 픽셀. */
+    private fun isNearWhite(r: Int, g: Int, b: Int): Boolean =
+        minOf(r, g, b) >= 205 && maxOf(r, g, b) - minOf(r, g, b) <= 28
+
+    private fun skyBin(r: Int, g: Int, b: Int): Int = ((r / 24) shl 16) or ((g / 24) shl 8) or (b / 24)
+
+    /** 주변 bin까지 포함해 하늘 배경색과 비슷한지 본다(하늘은 위아래 그라데이션이다). */
+    private fun isSkyLike(r: Int, g: Int, b: Int, skyBins: HashSet<Int>): Boolean {
+        val qr = r / 24
+        val qg = g / 24
+        val qb = b / 24
+        for (dr in -1..1) {
+            for (dg in -1..1) {
+                for (db in -1..1) {
+                    val key = (((qr + dr) shl 16) or ((qg + dg) shl 8) or (qb + db))
+                    if (skyBins.contains(key)) return true
+                }
+            }
+        }
+        return false
+    }
+
+    /**
+     * 대표색 비교로 이로치를 보수적으로 추정한다.
+     *
+     *  - 그림자 화면(보라 오라가 스프라이트를 물들임)은 즉시 포기(true 반환 금지).
+     *  - `shinyDistinct != true`(일반·이로치 색이 거의 같은 종)도 즉시 포기.
+     *  - 위쪽 좌우 모서리에서 하늘 배경색을 읽고, CP 호 안쪽 스프라이트 영역
+     *    (가로 38~62%, 세로 17~33%)에서 하늘색·흰 카드·검은 외곽선을 뺀 픽셀만 본다.
+     *  - 남은 픽셀이 이로치 기준색에 [SHINY_MARGIN] 이상 더 가까운 비율이
+     *    [MIN_SHINY_FRACTION]를 넘고, 일반 기준색 우세 비율이 [MAX_NORMAL_FRACTION] 이하이며,
+     *    이로치 기준색과 절대적으로 닮은 픽셀(색도 또는 RGB가 가까움)이
+     *    [MIN_SHINY_NEAR_FRACTION] 이상일 때만 true.
+     */
+    fun detectShinyByColor(
+        pixels: IntArray,
+        width: Int,
+        height: Int,
+        meta: PokemonMeta?,
+        isShadow: Boolean
+    ): ShinyColorResult {
+        if (isShadow) return ShinyColorResult.NONE
+        if (meta == null || !meta.shinyDistinct) return ShinyColorResult.NONE
+        val nRgb = meta.normalRgb ?: return ShinyColorResult.NONE
+        val sRgb = meta.shinyRgb ?: return ShinyColorResult.NONE
+        if (width < 40 || height < 40 || pixels.size < width * height) return ShinyColorResult.NONE
+        val refDist = rgbDistance(nRgb, sRgb)
+        if (refDist < MIN_REFERENCE_DISTANCE) return ShinyColorResult.NONE
+
+        // 1) 하늘 배경색(왼쪽·오른쪽 위 모서리) 수집.
+        val skyBins = HashSet<Int>(64)
+        fun scanSky(x0f: Double, x1f: Double) {
+            val x0 = (width * x0f).toInt().coerceIn(0, width - 1)
+            val x1 = ceilInt(width * x1f).coerceIn(x0 + 1, width)
+            val y0 = (height * 0.10).toInt().coerceIn(0, height - 1)
+            val y1 = ceilInt(height * 0.20).coerceIn(y0 + 1, height)
+            for (j in 0 until 12) {
+                val y = y0 + ((y1 - y0) * (j * 2 + 1)) / 24
+                for (i in 0 until 16) {
+                    val x = x0 + ((x1 - x0) * (i * 2 + 1)) / 32
+                    val p = pixels[y * width + x]
+                    skyBins.add(skyBin((p shr 16) and 0xFF, (p shr 8) and 0xFF, p and 0xFF))
+                }
+            }
+        }
+        scanSky(0.05, 0.15)
+        scanSky(0.85, 0.95)
+
+        // 2) 스프라이트 영역(CP 호 안쪽)의 전경 픽셀만 비교.
+        val x0 = (width * 0.38).toInt().coerceIn(0, width - 1)
+        val x1 = ceilInt(width * 0.62).coerceIn(x0 + 1, width)
+        val y0 = (height * 0.17).toInt().coerceIn(0, height - 1)
+        val y1 = ceilInt(height * 0.33).coerceIn(y0 + 1, height)
+        var foreground = 0
+        var shinyCloser = 0
+        var shinyNear = 0
+        var normalCloser = 0
+        var y = y0
+        while (y < y1) {
+            var x = x0
+            while (x < x1) {
+                val p = pixels[y * width + x]
+                val r = (p shr 16) and 0xFF
+                val g = (p shr 8) and 0xFF
+                val b = p and 0xFF
+                x += 2
+                // 하늘·흰 카드/글자·검은 외곽선은 포켓몬 색이 아니다.
+                if (isNearWhite(r, g, b)) continue
+                if (maxOf(r, g, b) <= 45) continue
+                if (isSkyLike(r, g, b, skyBins)) continue
+                foreground++
+                val dn = colorDistance(r, g, b, nRgb)
+                val ds = colorDistance(r, g, b, sRgb)
+                if (isNearShiny(r, g, b, sRgb)) shinyNear++
+                if (dn - ds >= SHINY_MARGIN) shinyCloser++ else if (ds - dn >= SHINY_MARGIN) normalCloser++
+            }
+            y += 2
+        }
+        if (foreground < MIN_SHINY_FOREGROUND) {
+            return ShinyColorResult(false, foreground, 0.0, 0.0, 0.0, refDist)
+        }
+        val shinyFraction = shinyCloser.toDouble() / foreground
+        val nearFraction = shinyNear.toDouble() / foreground
+        val normalFraction = normalCloser.toDouble() / foreground
+        val detected = shinyFraction >= MIN_SHINY_FRACTION &&
+            nearFraction >= MIN_SHINY_NEAR_FRACTION &&
+            normalFraction <= MAX_NORMAL_FRACTION
+        return ShinyColorResult(detected, foreground, shinyFraction, nearFraction, normalFraction, refDist)
+    }
 
     // ------------------------------------------------------------ OCR helpers
 

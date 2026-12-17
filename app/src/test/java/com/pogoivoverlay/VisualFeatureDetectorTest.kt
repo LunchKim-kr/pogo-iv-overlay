@@ -214,6 +214,179 @@ class VisualFeatureDetectorTest {
         assertTrue(VisualFeatureDetector.specialBackgroundKeywordIn("Special Background"))
     }
 
+    // ------------------------------------------------------------ 이로치: 대표색 비교 (v2.2.2)
+
+    /** 이로치 색 차이가 큰 종(갸라도스: 파랑 → 빨강). */
+    private fun distinctShinyMeta(): PokemonMeta = PokemonMeta(
+        speciesId = "gyarados",
+        dex = 130,
+        ko = "갸라도스",
+        baseKo = "갸라도스",
+        en = "Gyarados",
+        types = listOf("water", "flying"),
+        baseAtk = 237,
+        baseDef = 186,
+        baseSta = 216,
+        normalRgb = 0x1E80A5,
+        shinyRgb = 0xBD193A,
+        shinyDistinct = true
+    )
+
+    /** 이로치가 거의 같은 종(이상해씨처럼 데이터에서 제외된 종). */
+    private fun indistinctShinyMeta(): PokemonMeta = PokemonMeta(
+        speciesId = "bulbasaur",
+        dex = 1,
+        ko = "이상해씨",
+        baseKo = "이상해씨",
+        en = "Bulbasaur",
+        types = listOf("grass", "poison"),
+        baseAtk = 118,
+        baseDef = 111,
+        baseSta = 128,
+        normalRgb = null,
+        shinyRgb = null,
+        shinyDistinct = false
+    )
+
+    private val NORMAL_BLUE = argb(30, 128, 165)
+    private val SHINY_RED = argb(189, 25, 58)
+
+    /**
+     * 실제 평가 화면 구도(위쪽 하늘 그라데이션 + 세로 26%부터 흰 카드, 가운데 스프라이트)를
+     * 합성한 화면. 스프라이트는 [normalColor]와 [shinyColor]를 [shinyShare] 비율로 나눠 그린다.
+     */
+    private fun appraisalScene(
+        normalColor: Int?,
+        shinyColor: Int?,
+        shinyShare: Double = 0.0
+    ): IntArray {
+        val w = 240
+        val h = 480
+        val px = image(w, h) { _, y ->
+            when {
+                y < (h * 0.26).toInt() -> {
+                    // 짙은 남색 → 보라 하늘 그라데이션.
+                    val t = y / (h * 0.26)
+                    argb((20 + 40 * t).toInt(), (20 + 20 * t).toInt(), (70 + 70 * t).toInt())
+                }
+                else -> argb(250, 248, 238)
+            }
+        }
+        if (normalColor != null || shinyColor != null) {
+            // 세로 17~33% 구간 안에만 그린다(CP 호 안쪽 본문).
+            val x0 = (w * 0.40).toInt()
+            val x1 = (w * 0.60).toInt()
+            val y0 = (h * 0.18).toInt()
+            val y1 = (h * 0.32).toInt()
+            val split = (x1 - (x1 - x0) * shinyShare).toInt()
+            for (y in y0 until y1) {
+                for (x in x0 until x1) {
+                    val isShinyPart = x >= split
+                    px[y * w + x] = when {
+                        isShinyPart -> shinyColor ?: argb(250, 248, 238)
+                        else -> normalColor ?: argb(250, 248, 238)
+                    }
+                }
+            }
+        }
+        return px
+    }
+
+    @Test
+    fun shinySpriteColorIsDetectedForDistinctSpecies() {
+        val px = appraisalScene(normalColor = null, shinyColor = SHINY_RED, shinyShare = 1.0)
+        val res = VisualFeatureDetector.detectShinyByColor(px, 240, 480, distinctShinyMeta(), false)
+        assertTrue(res.detected)
+        assertTrue(res.shinyCloserFraction >= 0.9)
+        assertEquals(0.0, res.normalCloserFraction, 0.001)
+    }
+
+    @Test
+    fun normalSpriteColorIsRejected() {
+        val px = appraisalScene(normalColor = NORMAL_BLUE, shinyColor = null)
+        val res = VisualFeatureDetector.detectShinyByColor(px, 240, 480, distinctShinyMeta(), false)
+        assertFalse(res.detected)
+        assertTrue(res.normalCloserFraction >= 0.9)
+        assertEquals(0.0, res.shinyCloserFraction, 0.001)
+    }
+
+    @Test
+    fun shadowScreenIsAlwaysRejected() {
+        // 보라 오라가 스프라이트를 물들이는 그림자 화면에서는 색 추정을 쓰지 않는다.
+        val px = appraisalScene(normalColor = null, shinyColor = SHINY_RED, shinyShare = 1.0)
+        assertFalse(VisualFeatureDetector.detectShinyByColor(px, 240, 480, distinctShinyMeta(), true).detected)
+    }
+
+    @Test
+    fun indistinctSpeciesIsNeverDetectedByColor() {
+        val px = appraisalScene(normalColor = null, shinyColor = SHINY_RED, shinyShare = 1.0)
+        val res = VisualFeatureDetector.detectShinyByColor(px, 240, 480, indistinctShinyMeta(), false)
+        assertFalse(res.detected)
+        assertEquals(VisualFeatureDetector.ShinyColorResult.NONE, res)
+    }
+
+    @Test
+    fun missingMetaIsRejected() {
+        val px = appraisalScene(normalColor = null, shinyColor = SHINY_RED, shinyShare = 1.0)
+        assertFalse(VisualFeatureDetector.detectShinyByColor(px, 240, 480, null, false).detected)
+    }
+
+    @Test
+    fun tooFewForegroundPixelsIsRejected() {
+        // 포켓몬이 없는 화면(하늘+흰 카드)은 배경·카드색만 있어 판정하지 않는다.
+        val px = appraisalScene(normalColor = null, shinyColor = null)
+        val res = VisualFeatureDetector.detectShinyByColor(px, 240, 480, distinctShinyMeta(), false)
+        assertFalse(res.detected)
+        assertTrue(res.foregroundPixels < 220)
+    }
+
+    @Test
+    fun smallShinyPatchIsRejected() {
+        // 이로치 색이 스프라이트 일부(20%)만 차지하면 단정하지 않는다.
+        val px = appraisalScene(normalColor = NORMAL_BLUE, shinyColor = SHINY_RED, shinyShare = 0.2)
+        val res = VisualFeatureDetector.detectShinyByColor(px, 240, 480, distinctShinyMeta(), false)
+        assertFalse(res.detected)
+        assertTrue(res.foregroundPixels >= 220)
+        assertTrue(res.normalCloserFraction > 0.5)
+    }
+
+    @Test
+    fun mostlyNormalSpriteIsRejected() {
+        // 60%가 일반색이고 40%만 이로치색이면 이로치로 보지 않는다.
+        val px = appraisalScene(normalColor = NORMAL_BLUE, shinyColor = SHINY_RED, shinyShare = 0.4)
+        assertFalse(VisualFeatureDetector.detectShinyByColor(px, 240, 480, distinctShinyMeta(), false).detected)
+    }
+
+    @Test
+    fun unrelatedColorIsNotMistakenForShinyEvenWhenShinyRefIsNeutral() {
+        // 이로치 기준색이 회색인 종(리자몽)에 전혀 다른 초록 포켓몬이 잡혀도,
+        // "일반색(주황)보다는 회색에 가깝다"는 이유만으로 이로치라고 하지 않는다.
+        val green = argb(96, 190, 120)
+        val px = appraisalScene(normalColor = green, shinyColor = null)
+        val charizard = PokemonMeta(
+            speciesId = "charizard",
+            dex = 6,
+            ko = "리자몽",
+            baseKo = "리자몽",
+            en = "Charizard",
+            baseAtk = 223,
+            baseDef = 173,
+            baseSta = 186,
+            normalRgb = 0xEF9E3C,
+            shinyRgb = 0xA09A93,
+            shinyDistinct = true
+        )
+        val res = VisualFeatureDetector.detectShinyByColor(px, 240, 480, charizard, false)
+        assertFalse(res.detected)
+        assertTrue(res.shinyNearFraction < 0.40)
+    }
+
+    @Test
+    fun tooSmallBitmapIsRejected() {
+        val px = IntArray(20 * 20) { SHINY_RED }
+        assertFalse(VisualFeatureDetector.detectShinyByColor(px, 20, 20, distinctShinyMeta(), false).detected)
+    }
+
     // ------------------------------------------------------------ OCR 키워드
 
     @Test
