@@ -3,11 +3,13 @@
 > 이 문서는 **다른 AI(Gemini 등) 또는 개발자가 이 저장소를 이어받아 안전하게 수정**할 수 있도록
 > 코드·데이터·릴리스 규칙을 실제 저장소 내용과 1:1로 대조해 정리한 인수인계 문서입니다.
 >
-> - 기준 커밋: `c6f9b26` (`feat: v2.2.2 (포켓몬 대표색 비교 기반 이로치 자동 인식)`, 2026-12-17)
-> - 기준 버전: **v2.2.2 / versionCode 6**
+> - 기준 커밋: `c686449` (`feat: v3.1.0 저장된 포켓몬 자동 인식 배너 및 카드 비교 표시`, 2026-12-21)
+> - 기준 버전: **v3.1.0 / versionCode 8**
 > - 저장소: <https://github.com/LunchKim-kr/pogo-iv-overlay> (Public, 기본 브랜치 `main`)
-> - v2.2.2 커밋 `c6f9b26`의 CI: run `49965556687` — **success** (테스트 → APK 빌드 → Release `latest-build` 갱신)
-> - 이 문서를 추가한 커밋 `e665b14`/`288fff4`의 CI: run `50105393648` — **success**
+> - 주요 이력:
+>   - `c6f9b26` — v2.2.2 (포켓몬 대표색 비교 기반 이로치 자동 인식)
+>   - `82e179a` / `6630650` — v3.0.0 대규모 개편 (정밀 판정·CP 함정·레거시 진화 보류·다이맥스/정화 인식·IV 버튼/창 이동 버그 수정·3탭 UI·종별 정리·육성 비용·닉네임/박사행 복사)
+>   - `c686449` — v3.1.0 (저장된 포켓몬 자동 인식 배너 + 스캔 카드 보관함 비교 표시)
 >
 > 이 문서를 고칠 때는 **반드시 코드를 먼저 읽고** 문서를 맞추세요. 문서와 코드가 어긋나면 코드가 진실입니다.
 
@@ -25,27 +27,27 @@ ML Kit OCR + 픽셀 분석으로 읽고, **개체값(IV)**·리그별 순위·�
 | --- | --- |
 | 앱 이름 | `포고 개체값 도우미` (`res/values/strings.xml` → `app_name`) |
 | 패키지 / namespace / applicationId | `com.pogoivoverlay` |
-| 현재 버전 | `versionName = "2.2.2"`, `versionCode = 6` (`app/build.gradle.kts`, 루트 `version.json`) |
+| 현재 버전 | `versionName = "3.1.0"`, `versionCode = 8` (`app/build.gradle.kts`, 루트 `version.json`) |
 | SDK | `minSdk 26`, `targetSdk 34`, `compileSdk 34` |
 | 언어/툴체인 | Kotlin 1.9.24, AGP 8.5.2, Gradle 8.7, JDK 17 |
-| 화면 구성 | Material `TabLayout` 2탭 — `오버레이` / `기록 · 비교` |
+| 화면 구성 | Material `TabLayout` 3탭 — `홈` / `보관함 · 비교` / `설정` |
 | 서명 | 고정 키 `app/pogo-shared.keystore` (debug 빌드에 사용) |
 | 배포 | GitHub Actions → artifact + Release 태그 `latest-build`의 `app-debug.apk` |
 | 자동 업데이트 | 앱이 `main` 브랜치의 `version.json` 확인 → Release APK 다운로드 → 시스템 설치 |
 | 도감 데이터 | `assets/pokemon_db.json` — **1,754종/폼**, 도감번호 1~1025 |
 | 기본 랭킹 데이터 | `assets/rankings_default.json` — 슈퍼 1,157 / 하이퍼 853 / 마스터 410종 (`updated: 2026-12-16`) |
-| 단위 테스트 | **116개** (`app/src/test/java/com/pogoivoverlay/`, 10개 파일) |
+| 레거시 데이터 | `LegacyMoveDatabase.kt` — **71종** 특전기술·진화 보류 안내 내장 |
+| 단위 테스트 | **121개** (`app/src/test/java/com/pogoivoverlay/`, 13개 파일) |
 
 ### 1.2 핵심 기능 목록
 
-1. **플로팅 IV 버튼**: 드래그 가능, **탭 = 캡처·분석**, **0.55초 길게 누르기 = 오버레이 종료**.
-2. **결과 카드**: 이름·CP·IV 막대(공/방/체) + `−/+` 보정, 판정 헤드라인/이유, 리그별 개체값 순위·메타 순위,
-   진화 후보, 폼 칩, `✨ 이로치` / `🖼️ 배경` 토글 칩, `🏆 쇼케이스` 줄(탭하면 키·몸무게 직접 입력).
-3. **도감·이름 매칭**: 정확 일치 → 부분 포함 → 퍼지(Levenshtein), `✏️ 이름 변경` 검색 창.
-4. **그림자 / 지역폼 / 이로치 / 특별배경** 판정(휴리스틱, 아래 5.5 참고).
-5. **추천 기준선 설정**: 고개체 %, 배틀리그 개체값 순위, 배틀리그·레이드 최소 티어, 이로치·배경 보호.
-6. **기록 · 비교**: 분석 시 자동 저장, 검색·정렬·다중 선택 가로 비교 표.
-7. **PvPoke 랭킹 자동 갱신**(24시간) + **인앱 APK 자동 업데이트**(1시간 스로틀).
+1. **플로팅 IV 버튼**: 드래그·위치 기억, **캡처 직후 즉시 복구**(`…` 분석 표시), 길게 눌러 종료는 기본 OFF(설정에서 1초 롱프레스 ON).
+2. **결과 카드**: 루트 뷰 드래그 이동·위치 기억, **미니/펼치기** 연속 스캔 모드, 닉네임 1탭 복사(`망나뇽98⑮⑭⑮` / `마릴리#31슈`), 5종 특수 칩(`✨ 이로치` / `🖼️ 배경` / `⚡ 다이맥스` / `🔥 거다이` / `💫 정화`) + 폼 칩, IV 바(`−/+`), **경고 박스**(정화 금지·정화 100% 불가·CP 상한 함정·레거시 진화 보류), **보관함 비교 박스**, 육성 비용(별의모래/사탕/XL), 쇼케이스 줄.
+3. **저장된 포켓몬 자동 인식 배너 (v3.1.0)**: 오버레이 실행 중 1.2초 주기로 화면 변화가 있을 때만 **상단 CP 초경량 OCR** → 저장된 CP 일치 시 중앙 이름 OCR → 일치하면 화면 하단에 역할 배너(`👑 1군` / `⚔️ 슈퍼 1등` / `🗑️ 박사행` 등) 자동 표시 (드래그·위치 기억·탭 시 보관함 이동·설정 ON/OFF).
+4. **정밀 판정 엔진 (v3.0.0)**: 공격 15 + 96~100% 최우선 육성, 89% 이하 일반 개체 박사행, 배틀리그 순위+실제 스탯 효율+CP 상한 함정 감별+저공격 우선(XL 종 예외), 그림자 공격 +20% 보정 및 정화 경고, 특전기술 진화 보류 안내.
+5. **시각·OCR 인식**: 도감·이름 퍼지 매칭(`✏️ 이름 변경`), 지역폼(타입/키워드), 그림자(보라 하늘+정화 버튼+`화풀이`+측면 보라 오라 보조), 정화(`정화된`/`은혜갚기`), 다이맥스/거다이맥스(OCR+마젠타 맥스 배경), 이로치(OCR/대표색 비교, 설정 ON/OFF), 스페셜/로케이션 배경(OCR).
+6. **보관함 · 종별 정리**: 중복 스캔 자동 병합(`addOrMerge`), `종별 정리`(진화계열 묶기/2마리+ 필터, 자동 역할 부여, **박사행 CP 검색어 복사**, 박사행 일괄 삭제) 및 `전체 목록`(정렬·체크 선택 가로 비교 표).
+7. **설정 탭 통합**: 판정 기준선(고개체%·PvP 순위·PvP 효율%·티어·특수개체 보호), 오버레이/인식 옵션(자동 배너·미니 카드·색상 이로치·롱프레스 종료·위치 초기화), PvPoke 랭킹 갱신(24시간), 인앱 APK 업데이트(1시간 스로틀).
 
 ---
 
@@ -80,14 +82,14 @@ ML Kit OCR + 픽셀 분석으로 읽고, **개체값(IV)**·리그별 순위·�
 
 ```json
 {
-  "versionCode": 6,
-  "versionName": "2.2.2",
+  "versionCode": 8,
+  "versionName": "3.1.0",
   "apkUrl": "https://github.com/LunchKim-kr/pogo-iv-overlay/releases/download/latest-build/app-debug.apk",
-  "notes": "포켓몬 대표색 비교 기반 이로치 자동 인식 추가 (색상 차이 큰 종 대상)"
+  "notes": "v3.1.0: 저장된 포켓몬 자동 인식 배너(설정 ON/OFF·드래그 가능) 및 스캔 카드 내 보관함 비교 표시 추가"
 }
 ```
 
-- `versionName`은 UI 표시용(`v2.2.2` 형태로 보임), `versionCode`만 업데이트 여부를 결정합니다.
+- `versionName`은 UI 표시용(`v3.1.0` 형태로 보임), `versionCode`만 업데이트 여부를 결정합니다.
 - `notes`는 업데이트 다이얼로그 본문에 그대로 노출됩니다(한국어, 사용자에게 보이는 문장).
 - 두 값이 어긋나면(예: gradle만 올림) **앱은 영원히 "최신 버전"으로 판단**합니다.
 
@@ -169,18 +171,21 @@ JVM 단위 테스트가 클래스패스에서 `pokemon_db.json` / `rankings_defa
 
 | 파일 | 줄 수 | 책임 | Android 의존 | 단위 테스트 |
 | --- | ---: | --- | --- | --- |
-| `MainActivity.kt` | ~944 | 2탭 UI. 권한 안내·오버레이 시작/중지, 추천 기준선 UI, 기록 목록/검색/정렬/비교 다이얼로그, 업데이트 카드 | 예 | 간접(순수 로직은 각 클래스) |
-| `OverlayService.kt` | ~1,330 | 포그라운드 서비스 + MediaProjection + `VirtualDisplay`/`ImageReader`, 플로팅 FAB·결과 카드·이름 선택 창·쇼케이스 입력 창, 캡처 파이프라인, 카드 상태/기록 갱신 | 예 | ✗ |
-| `IvAnalyzer.kt` | ~407 | 캡처 1장 분석 오케스트레이션: ML Kit 한/영 OCR(전체 + 중상단 크롭), CP·타입·키·몸무게·사이즈 파싱, 막대/그림자/이로치 픽셀 호출, `Analysis` 반환 | 예(Bitmap/ML Kit) | ✗ |
-| `VisualFeatureDetector.kt` | ~502 | 순수 픽셀·텍스트 판정: 그림자(보라 하늘+정화 버튼), 이로치(대표색 비교), OCR 키워드(이로치/배경/정화/그림자/지역폼), 한국어 타입 파싱 | ✗ | ✓ `VisualFeatureDetectorTest`(25) |
-| `BarDetector.kt` | ~516 | 순수 픽셀 IV 막대 감지. 화이트 카드 3×5 셀 주 전략, 다크 카드 폴백 | ✗ | ✓ `BarDetectorTest`(5) |
-| `PokemonEvaluator.kt` | ~1,062 | `PokemonMeta`, `MetaRankInfo`, `League`, `LeagueStat`, `CandidateResult`, **`PokemonDatabase`**(로딩/이름 매칭/폼/진화), `RecommendationType`, `Evaluation`, **`PokemonEvaluator`**(추천 로직) | 부분(`ensureLoaded(Context)`만) | ✓ `PokemonDatabaseTest`(22), `PokemonEvaluatorTest`(19) |
-| `IvRankCalculator.kt` | ~178 | CPM 표(101개, Lv 1.0~51.0), CP 공식, 4,096 스프레드 Stat Product 순위·최적 레벨/CP | ✗ | ✓ `IvRankCalculatorTest`(6) |
-| `ShowcaseCalculator.kt` | ~210 | 쇼케이스 점수식 + OCR에서 키/몸무게/사이즈 태그 파싱 | ✗ | ✓ `ShowcaseCalculatorTest`(11) |
-| `EvaluatorSettings.kt` | ~199 | `EvaluatorConfig`(기준선 값) + `EvaluatorSettings`(SharedPreferences 저장/검증/요약) | 부분(`load/save/reset`) | ✓ `EvaluatorSettingsTest`(9) |
-| `HistoryRepository.kt` | ~306 | `HistoryEntry` + `appraisal_history.json` 저장/갱신/삭제/JSON 직렬화 | 부분(`init(Context)`) | ✓ `HistoryRepositoryTest`(5) |
-| `RankingUpdater.kt` | ~273 | PvPoke overall 랭킹 3개 리그 24시간 갱신·캐시·폴백, 순수 파서/빌더 | 부분 | ✓ `RankingUpdaterTest`(5) |
-| `AppUpdater.kt` | ~361 | `version.json` 확인, APK 다운로드(리디렉션·검증), 설치 파일 경로 | 부분 | ✓ `AppUpdaterTest`(9) |
+| `MainActivity.kt` | 1,175 | 3탭 UI(`홈`/`보관함 · 비교`/`설정`). 권한·시작/중지, 종별 정리/박사행 복사·삭제, 전체 목록/선택 비교 표, 기준선·옵션·업데이트 | 예 | 간접 |
+| `OverlayService.kt` | 1,865 | 포그라운드 서비스 + MediaProjection + `VirtualDisplay`/`ImageReader`, FAB(즉시 복구)·결과 카드(루트 드래그·미니 모드·경고/보관함 비교)·**자동 인식 배너**(1.2초 감시)·이름/쇼케이스 입력 창, `overlay_ui_prefs` 위치 기억 | 예 | ✗ |
+| `IvAnalyzer.kt` | 492 | 캡처 1장 분석 + **초경량 상단 OCR(`quickScanIdentity`)**: ML Kit 한/영 OCR, 480px 축소 버퍼 1회 생성 재사용(그림자/정화/맥스/이로치), CP·타입·키/몸무게·사이즈 파싱 | 예(Bitmap/ML Kit) | ✗ |
+| `VisualFeatureDetector.kt` | 647 | 순수 픽셀·텍스트 판정: 그림자(보라 하늘+정화 버튼+측면 오라+`화풀이`), 정화(`정화된`/`은혜갚기`), 다이맥스/거다이맥스(OCR+마젠타 배경), 이로치 대표색, 특별/로케이션 배경, 한국어 타입 | ✗ | ✓ `VisualFeatureDetectorTest`(25) |
+| `BarDetector.kt` | 516 | 순수 픽셀 IV 막대 감지. 화이트 카드 3×5 셀 주 전략, 다크 카드 폴백 | ✗ | ✓ `BarDetectorTest`(5) |
+| `PokemonEvaluator.kt` | 1,170 | `PokemonMeta`, `MetaRankInfo`, `League`, `LeagueStat`, `CandidateResult`, **`PokemonDatabase`**(로딩/매칭/폼/진화), `RecommendationType`, `Evaluation`, **`PokemonEvaluator`**(정밀 판정·CP 함정·그림자 보정·특수개체 보호·레거시 안내) | 부분(`ensureLoaded(Context)`만) | ✓ `PokemonDatabaseTest`(22), `PokemonEvaluatorTest`(12) |
+| `IvRankCalculator.kt` | 200 | CPM 표(101개, Lv 1.0~51.0), CP 공식, 4,096 스프레드 Stat Product 순위·최적 레벨/CP·**CP 상한 함정(`isCpCapTrap`)**·**XL 종(`isXlSpecies`)** | ✗ | ✓ `IvRankCalculatorTest`(6) |
+| `LegacyMoveDatabase.kt` | 162 | 특전기술(레거시) 필수 **71종** DB 및 미진화 단계 진화 보류/시기 안내 | ✗ | ✓ `LegacyMoveDatabaseTest`(4) |
+| `PowerUpCalculator.kt` | 260 | CP 역산 레벨 추정, 별의모래·사탕·사탕XL 비용 계산(일반/그림자/정화 배율), 포켓몬 GO **12자 닉네임 생성기** | ✗ | ✓ `PowerUpCalculatorTest`(4) |
+| `PokemonComparator.kt` | 386 | 동일 종/진화계열 그룹핑·역할 판정(`KeepRole`), **박사행 CP 검색어 생성**, **자동 배너 매칭(`matchSavedSpecimen`)**, **카드 비교 요약(`summarizeForEntry`)** | ✗ | ✓ `PokemonComparatorTest`(4) |
+| `ShowcaseCalculator.kt` | 210 | 쇼케이스 점수식 + OCR에서 키/몸무게/사이즈 태그 파싱 | ✗ | ✓ `ShowcaseCalculatorTest`(11) |
+| `EvaluatorSettings.kt` | 258 | `EvaluatorConfig`(기준선+오버레이/인식 옵션) + `EvaluatorSettings`(SharedPreferences 저장/검증/요약) | 부분(`load/save/reset`) | ✓ `EvaluatorSettingsTest`(8) |
+| `HistoryRepository.kt` | 396 | `HistoryEntry`(정화/다이맥스/거다이/CP함정/familyKey/판정 포함) + **중복 자동 병합(`addOrMerge`)** + `appraisal_history.json` 영속화 | 부분(`init(Context)`) | ✓ `HistoryRepositoryTest`(6) |
+| `RankingUpdater.kt` | 273 | PvPoke overall 랭킹 3개 리그 24시간 갱신·캐시·폴백, 순수 파서/빌더 | 부분 | ✓ `RankingUpdaterTest`(5) |
+| `AppUpdater.kt` | 361 | `version.json` 확인, APK 다운로드(리디렉션·검증), 설치 파일 경로 | 부분 | ✓ `AppUpdaterTest`(9) |
 
 설계 원칙: **화면·서비스에 붙은 코드를 제외하면 Android 타입을 쓰지 않습니다.** 새 계산 로직을 넣을 때도
 `android.*`를 import하지 않으면 JVM 테스트로 검증할 수 있습니다. `Context`가 필요한 부분은
@@ -190,16 +195,18 @@ JVM 단위 테스트가 클래스패스에서 `pokemon_db.json` / `rankings_defa
 
 | 파일 | 주요 뷰 id |
 | --- | --- |
-| `activity_main.xml` | `tabLayout`, `panelOverlay`, `panelHistory`, `btnOverlayPermission`, `btnStartOverlay`, `btnStopOverlay`, `statusOverlayPermission`, `statusService`, `tvRankingStatus`, `btnUpdateRankings`, `sbMinIv`, `tvThresholdIv`, `spPvpRank`, `tvThresholdPvpRankLabel`, `spPvpTier`, `spRaidTier`, `swProtectRare`, `tvThresholdSummary`, `btnResetThresholds`, `tvAppVersion`, `tvAppUpdateStatus`, `btnCheckUpdate`, `etHistorySearch`, `spHistorySort`, `tvHistorySummary`, `rvHistory`, `tvHistoryEmpty`, `btnCompare` |
-| `view_overlay_button.xml` | `tvFabBadge` (플로팅 `IV` 원형 버튼) |
-| `view_overlay_card.xml` | `dragHandle`, `btnClose`, `tvName`, `tvCp`, `tvIv`, `chipShiny`, `chipBackground`, `formChips`, `btnAtkMinus/tvAtk/btnAtkPlus`, `pbAtk`, (def/sta 동일), `tvVerdict`, `tvReason`, `tvShowcase`, `leagueBox`, `tvGreat`, `tvUltra`, `tvMaster`, `tvEvolutions`, `tvTierInfo`, `tvNote`, `btnReanalyze`, `btnEditName`, `btnHistory`, `btnCloseCard`, `btnOverlayOff` |
+| `activity_main.xml` | `tvHeaderVersion`, `tabLayout`, `panelHome`, `panelHistory`, `panelSettings`, `statusOverlayPermission`, `statusService`, `btnOverlayPermission`, `btnStartOverlay`, `btnStopOverlay`, `etHistorySearch`, `btnModeGrouped`, `btnModeAll`, `panelGrouped`, `cbGroupFamily`, `cbOnlyDuplicates`, `groupChipContainer`, `groupActionBar`, `tvGroupSummary`, `btnCopyTransferQuery`, `btnDeleteTransfer`, `rvGrouped`, `tvGroupedEmpty`, `panelAllHistory`, `spHistorySort`, `tvHistorySummary`, `rvHistory`, `tvHistoryEmpty`, `btnCompare`, `tvThresholdIv`, `sbMinIv`, `tvThresholdPvpRankLabel`, `spPvpRank`, `tvThresholdPvpStatPctLabel`, `spPvpStatPct`, `spPvpTier`, `spRaidTier`, `swProtectRare`, `tvThresholdSummary`, `btnResetThresholds`, `swAutoRecognizeSaved`, `swMiniCard`, `swColorShiny`, `swLongPressStop`, `btnResetPositions`, `tvRankingStatus`, `btnUpdateRankings`, `tvAppVersion`, `tvAppUpdateStatus`, `btnCheckUpdate` |
+| `view_overlay_button.xml` | `tvFabBadge` (플로팅 `IV` 원형 버튼, 분석 중 `"…"`) |
+| `view_overlay_card.xml` | `dragHandle`, `btnToggleMini`, `btnCopyNick`, `btnClose`, `tvName`, `tvCp`, `tvIv`, `cardMiniContent`(`tvMiniVerdict`, `tvMiniDetail`), `cardFullContent`(`chipShiny`, `chipBackground`, `chipDynamax`, `chipGigantamax`, `chipPurified`, `formChips`, `btnAtkMinus/tvAtk/btnAtkPlus/pbAtk`, def/sta 동일, `tvVerdict`, `tvReason`, `tvAlerts`, `tvSavedCompare`, `leagueBox`/`tvGreat`/`tvUltra`/`tvMaster`/`tvPowerUpCost`/`tvEvolutions`, `tvShowcase`, `tvNote`), `btnReanalyze`, `btnEditName`, `btnHistory`, `btnOverlayOff` |
+| `view_saved_banner.xml` | `tvBannerBadge`, `tvBannerTitle`, `btnBannerClose`, `tvBannerIv`, `tvBannerReason` (자동 인식 하단 배너) |
+| `item_compared_entry.xml` | `tvRoleBadge`, `tvCompName`, `btnCompCopyNick`, `btnCompDelete`, `tvCompStats`, `tvCompTags`, `tvCompRanks`, `tvCompReason` |
 | `view_name_picker.xml` | `etNameSearch`, `tvPickerHint`, `lvNames`, `btnPickerClose` |
 | `view_showcase_input.xml` | `etShowcaseHeight`, `etShowcaseWeight`, `chipSizeNone/Xs/Xl/Xxl`, `tvShowcaseInputPreview`, `btnShowcaseCancel`, `btnShowcaseApply` |
 | `item_history.xml` | `cbSelect`, `historyBody`, `tvHistoryName`, `tvHistorySub`, `tvHistoryTags`, `tvHistoryRanks`, `btnDeleteHistory` |
 | `item_picker_name.xml` | `tvPickerKo`, `tvPickerEn` |
 
-기타 리소스: `res/values/strings.xml`(약 152개 문자열, **모든 사용자 노출 문구는 여기**), `colors.xml`
-(`bar_orange`, `bar_pink` 등), `themes.xml`, `drawable/bg_*.xml`(카드·칩·비교 셀 배경),
+기타 리소스: `res/values/strings.xml`(175개 문자열, **모든 사용자 노출 문구는 여기**), `colors.xml`
+(`bar_orange`, `bar_pink` 등), `themes.xml`, `drawable/bg_*.xml`(카드·칩·비교 셀·경고 박스 `bg_alert_box.xml`),
 `mipmap-anydpi-v26/ic_launcher*.xml`(adaptive icon), `xml/file_paths.xml`(FileProvider).
 
 ### 3.4 `AndroidManifest.xml`
@@ -286,20 +293,23 @@ JSON **배열**, 원소 **1,754개**. 모든 원소가 아래 키를 전부 갖�
 - `RankingUpdater`가 내려받는 캐시 파일도 **같은 스키마**에 `lastUpdated`(epoch ms),
   `updated`, `updatedAt`(ISO UTC)를 더한 형태입니다.
 
-### 3.6 단위 테스트 (`app/src/test/java/com/pogoivoverlay/`) — 총 116개
+### 3.6 단위 테스트 (`app/src/test/java/com/pogoivoverlay/`) — 총 121개
 
 | 파일 | @Test 수 | 검증 대상 |
 | --- | ---: | --- |
 | `PokemonDatabaseTest.kt` | 22 | 1,754종 로딩, 도감 1~1025 완전성, 종족값, 한/영 이름·폼·메가·오리진 매칭, 정규화, 퍼지 매칭, 진화 후보, 폼/타입 매칭 |
-| `PokemonEvaluatorTest.kt` | 19 | 추천 분기(100%/PvP/레이드/박사행), 기준선 반영, 이로치·배경 보호, 진화 후보 반영 |
+| `PokemonEvaluatorTest.kt` | 12 | 100%, 공15 96%+ 최우선, 89% 이하 박사행(CP 함정 문구 포함), PvP, 그림자 정화 경고/보정, 특수개체 보호, 레거시 안내 |
 | `VisualFeatureDetectorTest.kt` | 25 | 그림자 픽셀 판정(보라 하늘·정화/강화 버튼), 이로치 대표색 판정, OCR 키워드, 타입 파싱 |
 | `BarDetectorTest.kt` | 5 | 화이트 카드 3×5 셀, 15 핑크, 폴백, 실패 시 `detected=false` |
 | `AppUpdaterTest.kt` | 9 | 매니페스트 파싱, 버전 비교, 1시간 스로틀, 리디렉션 해석, APK 크기 검증 |
-| `EvaluatorSettingsTest.kt` | 9 | 기본값, sanitize/clamp, 티어 통과 규칙, describe/summary, map 직렬화 |
+| `EvaluatorSettingsTest.kt` | 8 | v3.x 기본값, sanitize/clamp, 티어/순위/효율 통과 규칙, describe/summary, 전체 필드 map 직렬화 |
 | `ShowcaseCalculatorTest.kt` | 11 | 점수식, XXL 보너스, OCR 파싱(키/몸무게/사이즈), 불완전 입력 |
 | `IvRankCalculatorTest.kt` | 6 | CP 공식, CPM, 순위/퍼센트, Rank1, 마스터 CP |
-| `HistoryRepositoryTest.kt` | 5 | JSON 왕복, NULL 처리, 태그 라인, buildEntry 매핑 |
+| `HistoryRepositoryTest.kt` | 6 | JSON 왕복(신규 태그 포함), NULL 처리, 태그 라인, buildEntry 매핑, 중복 자동 병합(`addOrMerge`) |
 | `RankingUpdaterTest.kt` | 5 | 랭킹 파서, 캐시 JSON 빌더, 24시간 due 판정 |
+| `LegacyMoveDatabaseTest.kt` | 4 | 71종 등록 확인, 미진화 진화 보류/시기 안내, 최종 진화 확인 안내, 비대상 null |
+| `PowerUpCalculatorTest.kt` | 4 | Lv 40→50 XL 비용(일반 296/그림자 360/정화 272), CP 역산 레벨, 요약 포맷, 12자 닉네임 규칙 |
+| `PokemonComparatorTest.kt` | 4 | 진화계열 그룹핑/역할 부여/박사행 검색어, 거다이·그림자 보호, `matchSavedSpecimen`, `summarizeForEntry`/`formatCardBanner` |
 
 테스트를 고칠 때: 데이터 개수(1,754)나 특정 종의 종족값을 하드코딩한 테스트가 있으므로
 `pokemon_db.json`을 갱신하면 **`PokemonDatabaseTest`를 함께 갱신**해야 합니다.
@@ -323,20 +333,32 @@ JSON **배열**, 원소 **1,754개**. 모든 원소가 아래 키를 전부 갖�
 
 ## 5. 핵심 파이프라인 (코드 수준)
 
-### 5.1 화면 캡처 → 분석
+### 5.1 화면 캡처 → 분석 & 자동 인식 배너
 
 `OverlayService` (Android 의존 구간)
 
-- `onFabTapped()` — `pendingCapture`(AtomicBoolean)로 중복 방지 → `closePicker()`/`closeShowcaseInput()` →
-  `scheduleCaptureTimeout()` → 캡처 스레드에서 `drainImages(reader)`(묵은 프레임 폐기) →
-  메인 스레드에서 **FAB `INVISIBLE`, 카드 `GONE`** → **140ms 대기** → `acquireAndAnalyze(reader, 0)`.
-  (오버레이가 캡처 화면에 찍히지 않게 하려는 장치이며, 뷰를 숨기면 새 프레임이 생깁니다.)
-- `acquireAndAnalyze()` — `reader.acquireLatestImage()`가 null이면 **60ms 간격 최대 25회 재시도**,
-  `imageToBitmap()`(`rowStride` 패딩 제거) → `IvAnalyzer.analyze(bitmap)` → bitmap recycle →
-  메인 스레드에서 타임아웃 해제, `restoreOverlayVisibility()`, `showResult(analysis)`.
+- `onFabTapped()` — `pendingCapture`(AtomicBoolean)로 중복 방지 → `closePicker()`/`closeShowcaseInput()`/`hideSavedBanner()` →
+  `scheduleCaptureTimeout()` → 캡처 스레드에서 `drainImages(reader)` →
+  메인 스레드에서 **FAB `INVISIBLE`, 카드 `GONE`** → **120ms 대기** → `acquireAndAnalyze(reader, 0)`.
+- `acquireAndAnalyze()` — `reader.acquireLatestImage()`가 null이면 **50ms 간격 최대 25회 재시도**.
+  **중요 (v3.0.0 수정)**: `imageToBitmap()`으로 **프레임 1장을 확보한 직후(OCR 시작 전!)** 즉시 `setFabAnalyzing(true)`로
+  FAB를 `View.VISIBLE` + `"…"`로 복구한다(느린 OCR 동안 버튼이 사라져 보이지 않게). 이후 `IvAnalyzer.analyze(bitmap)` →
+  bitmap recycle → 메인 스레드에서 `restoreOverlayVisibility()` + `showResult(analysis)`.
+- **창 이동/위치 기억 (v3.0.0 수정)**: `makeDraggable(touchView, targetView, params, onTap, onLongPress, onMoved)`에서
+  `windowManager.updateViewLayout(targetView, params)`에 반드시 **루트 뷰(`binding.root`)**를 넘긴다(기존에는 `dragHandle`을 넘겨
+  드래그가 동작하지 않았음). 이동 완료 시 `overlay_ui_prefs`에 FAB(`fab_x/y`)·카드(`card_x/y`)·배너(`banner_x/y`) 위치 저장.
+  `ACTION_RESET_POSITIONS` 인텐트로 초기화, `ACTION_SYNC_SETTINGS` 인텐트로 설정 변경 즉시 반영.
+- **저장된 포켓몬 자동 인식 배너 (v3.1.0)**:
+  `ACTION_START` 후 `captureHandler`에서 **1,200ms 주기**(`AUTO_WATCH_INTERVAL_MS`)로 `runAutoWatchTick()` 실행.
+  - `autoRecognizeSaved == true`, `pendingCapture == false`, 결과 카드/피커/쇼케이스 창 닫힘, 기록 비어 있지 않을 때만 동작.
+  - `reader.acquireLatestImage()`가 null(화면 변화 없음)이면 즉시 스킵.
+  - `IvAnalyzer.quickScanIdentity(bitmap, candidateCps)` 실행: ① 상단 CP(`y=2~19%`)만 먼저 OCR → 저장된 CP 목록에 없으면 즉시 `null` 종료
+    ② CP 일치 시에만 중앙 이름(`y=32~56%`) OCR → `PokemonComparator.matchSavedSpecimen()` 매칭.
+  - 일치 시 하단 기본 위치(`y=74%`, CP/이름 영역을 가리지 않음)에 `view_saved_banner.xml` 표시.
+    `✕`로 닫은 개체 ID는 다른 화면으로 넘어갈 때까지 억제, 배너 짧게 탭 시 보관함 탭 이동.
 - `createVirtualDisplay()` — 화면 전체 크기, `PixelFormat.RGBA_8888`, `maxImages = 2`,
   `VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR`, 콜백 스레드는 캡처 `HandlerThread`.
-  `onConfigurationChanged()`에서 **VirtualDisplay를 재생성**(회전 대응).
+  `onConfigurationChanged()`에서 **VirtualDisplay 재생성** 및 FAB/카드/배너 화면 경계 clamp.
 - `screenSize()` — API 30+는 `maximumWindowMetrics.bounds`, 그 미만은 `defaultDisplay.getRealMetrics()`.
 
 ### 5.2 OCR (`IvAnalyzer`)
@@ -384,33 +406,29 @@ JSON **배열**, 원소 **1,754개**. 모든 원소가 아래 키를 전부 갖�
 ### 5.5 시각 특징 판정 (`VisualFeatureDetector`)
 
 **모두 휴리스틱이며, 임계값은 실기기 스크린샷을 보고 조정된 값입니다.** 좌표는 화면 비율(%)입니다.
+v3.0.0부터 `IvAnalyzer`가 **480px 축소 버퍼(`extractSmallFrame`)를 1회만 생성**해 그림자·정화·맥스·이로치 판정에 재사용합니다.
 
-#### 그림자 — `detectShadow(pixels, w, h, ocrShadow)`
-- OCR에 `정화`/`그림자`/`Shadow`가 있으면 즉시 `confidence 1.0`으로 그림자.
-- 픽셀: ① 상단 좌우 모서리 하늘이 **짙은 보라/남색**
-  (`b > r && b > g+25 && r < 80 && g < 50 && b in 55..150`) 비율 **≥ 0.40**
-  (좌: x 0~22%, y 6~22% / 우: x 78~100%, y 12~22% — 오른쪽 위 즐겨찾기 별 회피)
-  ② 동작 버튼 자리(x 18~40%, y 58~67%)에 **분홍/살구 정화 버튼** ≥ 0.08 또는
-  **연두 강화 버튼이 없음**(< 0.08).
-- `visualShadow = purpleSky && (salmonButton || !greenButton)`, confidence 0.95(정화 버튼 동반) / 0.75.
-- 목적: 쌔비냥 같은 **일반 악 타입**(어두운 갈색 하늘 + 주황 지평선 + 초록 강화 버튼)을 그림자로 오인하지 않기.
+#### 그림자 & 정화 — `detectShadow()` / `detectPurified()`
+- OCR: `shadowKeywordIn()`에 **`화풀이`/`Frustration`** 포함, `purifiedKeywordIn()`은 `정화된`/`정화됨`/`은혜갚기`/`돌아온은혜`/`Purified` 감지(정화된 포켓몬은 그림자로 오인하지 않도록 보호).
+- 픽셀: ① 상단 좌우 모서리 하늘이 **짙은 보라/남색** 비율 **≥ 0.40**
+  ② 동작 버튼 자리(x 18~40%, y 58~67%)에 **분홍/살구 정화 버튼** ≥ 0.08 또는 **연두 강화 버튼이 없음**(< 0.08).
+  ③ 버튼이 평가 카드에 가려졌을 때(`!salmonButton && !greenButton`) 중상단 포켓몬 양옆(`x 15~32%, 68~85%, y 20~34%`) 보라 오라 비율 ≥ 0.30이면 그림자로 인정.
+- `visualShadow = purpleSky && (salmonButton || !greenButton || sideAuraFraction >= 0.30)`.
 
-#### 이로치 — 두 갈래
+#### 다이맥스 / 거다이맥스 — `detectMaxForm()`
+- OCR: `gigantamaxKeywordIn()`(`거다이맥스`/`gigantamax`/`g-max`/`거다이`), `dynamaxKeywordIn()`(`다이맥스`/`dynamax`/`d-max`/`맥스기술`/`맥스배틀`/`맥스파티클`/`max move`).
+- 픽셀: OCR 미감지 시 상단 좌우(`x 2~25%, 75~98%, y 4~18%`)의 짙은 마젠타/자홍색 맥스 배경(`r>=135, b>=115, g<=95, r-g>=55, b-g>=40`) 비율 **≥ 0.35**이면 `isDynamax = true`.
+
+#### 이로치 — 두 갈래 (설정 `enableColorShinyDetection`으로 색상 추정 ON/OFF 가능)
 1. **OCR 우선**: `shinyKeywordIn()` = `이로치`/`반짝`/`shiny`/`✨` → `shinyFromOcr=true`, confidence 1.0.
-2. **대표색 비교**(v2.2.2): `detectShinyByColor(pixels, w, h, meta, isShadow)`
-   - 즉시 포기: 그림자 화면(보라 오라가 스프라이트를 물들임), `meta == null`,
-     `shinyDistinct != true`, `nRgb`/`sRgb` 없음, 두 기준색 거리 < 50.
-   - 하늘 배경색을 상단 좌우(x 5~15%, 85~95%, y 10~20%)에서 24단위 bin으로 수집.
-   - 스프라이트 영역: **x 38~62%, y 17~33%**(CP 호 안쪽), 2px 간격 샘플링.
-   - 제외 픽셀: 거의 흰색(`min ≥ 205` & 채도 낮음), 거의 검정(`max ≤ 45`), 하늘과 유사한 bin.
-   - 판정: 전경 ≥220px, 가중 색거리에서 이로치 쪽이 **46 이상** 더 가까운 비율 ≥ **0.45**,
-     이로치 기준색에 절대적으로 가까운(RGB ≤60 또는 색도 ≤0.13) 비율 ≥ **0.40**,
-     일반 쪽 우세 비율 ≤ **0.18** → 그때만 true(색 추정 confidence 0.65).
-   - 대상은 **504종**(색 차이가 뚜렷한 종)뿐. Gengar·Zapdos·Pikachu·Bulbasaur 처럼 이로치 색이 거의 같은 종은
-     데이터에서 아예 빠져 있어 **자동으로 켜지지 않습니다**(카드 칩으로 수동 표시).
+2. **대표색 비교**: `detectShinyByColor(pixels, w, h, meta, isShadow)`
+   - 즉시 포기: 그림자 화면, `meta == null`, `shinyDistinct != true`, `nRgb`/`sRgb` 없음, 두 기준색 거리 < 50.
+   - 스프라이트 영역: **x 34~66%, y 16~35%**(v3.0.0 확장), 2px 간격 샘플링.
+   - 판정 임계값: 전경 ≥220px, 가중 색거리 마진 ≥46 우세 비율 ≥0.45, 절대 근접(RGB ≤60 또는 색도 ≤0.13) ≥0.40, 일반 우세 ≤0.18.
+   - 대상은 **504종**뿐. 색이 비슷한 이로치는 카드 `✨ 이로치` 칩으로 수동 표시.
 
 #### 특별배경 — `specialBackgroundKeywordIn()`
-- OCR에 `스페셜배경`/`특별배경`/`special background`가 있을 때만 true. **픽셀 추정 없음**(v2.2.1에서 제거).
+- OCR에 `스페셜배경`/`특별배경`/`로케이션`/`special background`/`location card`가 있을 때만 true.
 
 #### 막대 — `BarDetector.detect(pixels, w, h)`
 - 호출 전 `IvAnalyzer.detectBars()`가 폭 **600px**로 축소.
@@ -421,49 +439,41 @@ JSON **배열**, 원소 **1,754개**. 모든 원소가 아래 키를 전부 갖�
 - 폴백(다크 카드/구 UI): 주황/핑크 run 길이를 인접 회색 트랙으로 외삽해 `round(fill/full*15)`.
 - 결과: `Result(atk, def, sta, detected, barsFound, method)` — `method`는 `"whitecard"`/`"darkcard"`/`"none"`.
 
-### 5.6 평가 (`PokemonEvaluator.evaluate`)
+### 5.6 평가 (`PokemonEvaluator.evaluate`) — v3.0.0 정밀 판정
 
-입력: `meta`, `atk/def/sta`(0~15로 clamp), `config = EvaluatorSettings.current()`, `isShiny`, `hasBackground`.
-출력: `Evaluation`(`headline`, `reason`, `tierLine`, `type`, `great/ultra/master`, `candidates`, `isShiny`,
-`hasBackground`, `formLabel`, `ivPercent`…).
+입력: `meta`, `atk/def/sta`(0~15 clamp), `config`, `isShiny`, `hasBackground`, `isPurified`, `isDynamax`, `isGigantamax`.
+출력: `Evaluation`(기존 필드 + `isShadow`, `isPurified`, `isDynamax`, `isGigantamax`, `actionTag`, `shadowAdvice`, `legacyAdvice`, `cpTrapWarning`, `isTopPriorityRaid`, `alertLines`).
 
-- 후보 = `evolutionCandidates(meta)` 전체에 대해 리그별 `LeagueStat` 생성
-  (슈퍼/하이퍼는 `IvRankCalculator.rankForCap`, 마스터는 IV%만 + `PokemonDatabase.ranking`).
-- `pickBest()` — PvPoke 랭킹이 있는 후보 중 `티어 → 메타 rank → 개체값 %` 순으로 최선, 없으면 개체값 % 우선.
-- 레이드 티어는 **종족값 공격**에서 파생: ≥270 S, ≥240 A, ≥210 B, ≥180 C, 그 미만 D.
 - 분기 순서(위에서 먼저 맞는 것이 채택됨):
 
 | 순서 | 조건 | 결과 타입 / 헤드라인 |
 | --- | --- | --- |
-| 1 | `total == 45` | `PERFECT` — `✨ 100% / 고개체 보관` |
-| 2 | `pvpTop`(슈퍼/하이퍼 중 **티어+개체값 순위** 모두 통과) **이고** `pvpSpread`(저공고방체) **이고** `!(masterTop && masterSpread)` | `PVP` — `⚔️ 배틀리그 유망주` |
-| 3 | `raidTop` 또는 `masterTop` 이고 레이드 스프레드 조건 | `RAID_MASTER` — `🌟 보관 추천` |
-| 4 | 기준을 S/A로 올렸을 때 B티어 + 고개체(서브 딜러) | `RAID_MASTER`(사유 문구만 다름) |
-| 5 | 그 외 | `TRANSFER` — `🔄 사탕 / 교환 / 박사행 추천` |
+| 1 | `total == 45` | `PERFECT` — `👑 100% 완벽 개체 보관` |
+| 2 | `atk == 15 && total >= 43` (96~100%) | `RAID_MASTER` (`isTopPriorityRaid=true`) — `👑 최우선 육성 (공15 · 96%+)` |
+| 3 | `pvpTop`: 티어 + 순위 + `percentOfBest >= minPvpStatProductPercent` + **`!isCpCapTrap`** + 저공격 우선(`isXlSpecies`는 고개체 예외) | `PVP` — `⚔️ 배틀리그 유망주` |
+| 4 | `isShadow && raidTop && ((atk >= 12 && total >= 35) || total >= 37)` | `RAID_MASTER` — `👤 그림자 육성 추천 (공격 +20%)` |
+| 5 | `normalHighKeep`: `(raidTop || masterTop) && highIv && total >= 41 && (atk >= 13 || total >= 42)` | `RAID_MASTER` — `🌟 보관 추천 (레이드 / 마스터)` |
+| 6 | 그 외 (89% 이하 일반 개체 포함; CP 함정 동시 해당 시 함께 표기) | `TRANSFER` — `🗑️ 박사행 / 교환 추천` |
 
-- 스프레드 정의: `lowAttack = atk ≤ 5`, `strongBulk = def ≥ 12 && sta ≥ 12`,
-  `pvpSpread = (lowAttack && def+sta ≥ 22) || (atk ≤ 8 && strongBulk)`,
-  `raidSpread = total ≥ 37 || (atk ≥ 13 && total ≥ 33)`,
-  `masterSpread = atk ≥ 13 && def ≥ 12 && sta ≥ 12`.
-- `protectRare()` — `config.protectShinyAndBackground`가 켜져 있고 `isShiny || hasBackground`이며
-  결과가 `TRANSFER`일 때만 `SHINY_BACKGROUND`(`✨ 이로치 / 배경 보관 추천`)로 바꿉니다.
-  **다른 추천은 건드리지 않습니다.**
-- `meta == null`이면 `evaluateUnknown()`이 이름·리그 정보 없이 개체값 스프레드만으로 판정합니다.
+- **CP 상한 함정 (`IvRankCalculator.rankForCap`)**: `nextLevelCp > cpCap && cpGap >= (25/35) && percentOfBest < 97.5`.
+- **그림자 정화 안내 (`shadowAdvice`)**: `meta.shadow && !isPurified`일 때 정화 예상치(+2/+2/+2)를 계산해 `🚫 정화 금지`, `✨ 정화 시 100% 가능` 또는 `⚠️ 정화해도 100% 불가` 경고 생성.
+- **특전기술 안내 (`legacyAdvice`)**: `LegacyMoveDatabase.findAdvice(meta)` — 71종 대상, 미진화 단계면 `⏳ 진화 보류! [기술명] 필수` + 추천 진화 시기.
+- **특수개체 보호 (`protectRare`)**: `isGigantamax || isDynamax || hasBackground || isShiny`가 보호 ON 상태에서 `TRANSFER`면 `SHINY_BACKGROUND`로 전환.
 
-#### 기준선 (`EvaluatorSettings` / `EvaluatorConfig`)
+#### 기준선 & 오버레이 옵션 (`EvaluatorSettings` / `EvaluatorConfig`)
 
 | 키(SharedPreferences `evaluator_settings`) | 기본값 | 선택지 |
 | --- | --- | --- |
-| `minHighIvPercent` | **82** | 앱 UI는 70~100 **1% 단위 슬라이더**(`sbMinIv`). `HIGH_IV_OPTIONS` 상수(70/75/80/82/85/87/90/91/95/96/98/100)는 현재 UI에서 쓰이지 않음 |
+| `minHighIvPercent` | **91** | 70~100 슬라이더 |
 | `maxPvpRank` | **100** | 20 / 50 / 100 / 200 / 300 / 500 |
+| `minPvpStatProductPercent` | **97.0** | 95.0 / 96.5 / 97.0 / 98.0 / 99.0 |
 | `minPvpMetaTier` | **"B"** | S / A / B / C / `"ALL"` |
 | `minRaidTier` | **"B"** | 동일 |
-| `protectShinyAndBackground` | **true** | bool |
-
-- 티어 통과 규칙: `null` 또는 `"D"`는 **항상 불통과**, `"ALL"`은 모두 통과, 그 외 `tierRank(tier) ≤ tierRank(min)`.
-- `sanitize()`가 모든 입력을 보정합니다(퍼센트 70~100, 순위는 목록에서 가장 가까운 값, 티어는 허용 목록).
-- `EvaluatorSettings.current()`는 **프로세스 전역 캐시**입니다. `MainActivity`에서 저장하면 즉시 갱신되고,
-  `OverlayService.onCreate()`에서 `load()`합니다.
+| `protectShinyAndBackground` | **true** | bool (이로치·배경·다이맥스·거다이) |
+| `enableColorShinyDetection` | **true** | bool |
+| `miniCardMode` | **false** | bool |
+| `longPressStopsOverlay` | **false** | bool (ON 시 1초 길게 눌러 종료) |
+| `autoRecognizeSaved` | **true** | bool (저장된 포켓몬 자동 표시 배너) |
 
 ### 5.7 쇼케이스 (`ShowcaseCalculator`)
 
@@ -479,18 +489,15 @@ XXL 보너스   = 178 (사이즈 태그가 XXL일 때만)
 - 카드의 `tvShowcase`를 탭하면 `view_showcase_input.xml` 창이 떠 키/몸무게/사이즈를 직접 입력·미리보기 후 적용.
 - 적용 시 `curHeightM/curWeightKg/curSizeTag`가 갱신되고, `showcaseScore`는 **완전할 때만** 기록에 저장.
 
-### 5.8 결과 카드 & 기록
+### 5.8 결과 카드, 기록 병합 & 종별 비교
 
-- `showResult()` — 분석값을 `cur*` 필드에 저장 → `ensureCard()` → `updateCardUi()` → **자동 저장**
-  (`HistoryRepository.add(buildEntry(...))`), `curHistoryId` 기억.
-- 이후 `−/+`, 이름 변경, 폼 칩, 이로치/배경 칩, 쇼케이스 적용 → `updateCardUi()` + `updateCurrentHistory()`
-  (같은 `id`·같은 `timestamp`로 **갱신**, 새 기록을 만들지 않음).
-- `nextHistoryId()` = `max(System.currentTimeMillis(), 기존 최대 id + 1)`.
-- 카드 하단 `tvNote`에는 OCR 실패/미인식 종/자동 추정(색·배경·그림자)/막대 신뢰도/현재 기준선 요약/
-  "기록에 자동 저장됨"이 줄 단위로 쌓입니다. **디버깅할 때 가장 먼저 볼 곳**입니다.
-- 기록 저장소: `filesDir/appraisal_history.json` (최신이 앞). 원자적 쓰기(`.tmp` → rename).
-  `HistoryEntry` 필드는 `great/ultra`의 순위·%·최적 Lv/CP·메타 rank·티어·진화 후보 종,
-  `master*`, `raidTier`, `isShiny`, `hasBackground`, `formLabel`, `showcaseScore`.
+- `showResult()` — 분석값을 `cur*` 필드에 저장 → `ensureCard()` → `applyMiniModeUi()` → `updateCardUi()` →
+  **`HistoryRepository.addOrMerge(entry)`** (종·CP·IV·폼·특수태그가 같으면 중복 생성 대신 기존 `id` 갱신, `curMergedIntoExisting` 표시) →
+  `updateSavedCompareUi()` (`tvSavedCompare` 및 미니 모드 1줄 요약 반영).
+- 이후 `−/+`·이름 변경·폼 칩·특수 칩(이로치/배경/다이맥스/거다이/정화)·쇼케이스 적용 → `updateCardUi()` + `updateCurrentHistory()` + `updateSavedCompareUi()`.
+- 카드 하단 `tvNote`는 불필요한 반복 문구를 제거하고 **오류 / 막대 불확실 / 색상 이로치 추정 / 중복 기록 갱신**일 때만 표시.
+- 기록 저장소: `filesDir/appraisal_history.json` (최신이 앞, 원자적 쓰기). 신규 필드(`isPurified`, `isDynamax`, `isGigantamax`, `greatCpTrap`, `ultraCpTrap`, `familyKey`, `verdictType`, `verdictHeadline`)는 기본값 포함으로 기존 기록과 하위 호환.
+- **종별 정리 (`PokemonComparator`)**: 진화계열(`familyKey`) 또는 동일 종 기준으로 묶고 `KeepRole`(100%/레이드1군/슈퍼1등/하이퍼1등/그림자핵심/특수개체/쇼케이스1등/교환/예비/박사행) 자동 부여 + **박사행 CP 검색어(`미뇽&cp512,cp641`)** 생성.
 
 ### 5.9 PvPoke 랭킹 자동 갱신 (`RankingUpdater`)
 
@@ -510,7 +517,8 @@ XXL 보너스   = 178 (사이즈 태그가 XXL일 때만)
 | `filesDir/appraisal_history.json` | 분석 기록 | `HistoryRepository` |
 | `filesDir/pvpoke_rankings_cache.json` | 내려받은 PvPoke 랭킹 | `RankingUpdater.CACHE_FILE` |
 | `cacheDir/updates/pogo-iv-overlay-update.apk` | 다운로드한 업데이트 APK | `AppUpdater.updateFile()` |
-| SharedPreferences `evaluator_settings` | 추천 기준선 5개 값 | `EvaluatorSettings` |
+| SharedPreferences `evaluator_settings` | 추천 기준선 + 오버레이/인식 옵션 10개 값 | `EvaluatorSettings` |
+| SharedPreferences `overlay_ui_prefs` | FAB(`fab_x/y`)·결과 카드(`card_x/y`)·자동 배너(`banner_x/y`) 위치 | `OverlayService` |
 | SharedPreferences `pogo_app_updater` | `last_check`(업데이트 확인 시각) | `AppUpdater.PREFS` |
 | SharedPreferences `pogo_ranking_updater` | `last_attempt`, `last_message` | `RankingUpdater.PREFS` |
 
@@ -547,6 +555,9 @@ XXL 보너스   = 178 (사이즈 태그가 XXL일 때만)
 
 | 하려는 일 | 고칠 곳 | 함께 볼 것 |
 | --- | --- | --- |
+| 레거시/진화 보류 DB | `LegacyMoveDatabase.kt` | `LegacyMoveDatabaseTest`, `PokemonEvaluatorTest` |
+| 육성 비용/닉네임 포맷 | `PowerUpCalculator.kt` | `PowerUpCalculatorTest` |
+| 종별 비교/자동 배너 매칭 | `PokemonComparator.kt` | `PokemonComparatorTest`, `OverlayService` |
 | 추천 문구/판정 로직 | `PokemonEvaluator.evaluate()` | `PokemonEvaluatorTest`, `EvaluatorSettings` 기본값 |
 | 기준선 항목 추가 | `EvaluatorConfig` + `EvaluatorSettings`(키/기본값/sanitize/toMap/fromMap/describe) + `activity_main.xml`/`MainActivity` UI | `EvaluatorSettingsTest`, `HistoryEntry`에는 영향 없음 |
 | 새 리그 추가 | `League` enum + `PokemonDatabase.LEAGUE_*` + `Evaluation`/`LeagueStat`/`HistoryEntry` + `leagueLine()`/비교 표 | `rankings_default.json`에 리그 키 필요, 테스트 다수 수정 |
@@ -617,23 +628,22 @@ v2.2.2 커밋 `c6f9b26`의 CI(run `49965556687`)와 이 문서를 추가한 커�
 | 최소 APK 크기 | 1,000,000 bytes | `AppUpdater.MIN_APK_BYTES` |
 | 리디렉션 최대 | 5회 | `AppUpdater.MAX_REDIRECTS` |
 | 랭킹 갱신 주기 | 24시간 | `RankingUpdater.DAY_MS` |
-| FAB 길게 누르기 | 550ms | `OverlayService.makeDraggable` |
-| 캡처 숨김 대기 | 140ms, 재시도 25×60ms | `OverlayService` |
-| 결과 카드 폭 | 최대 360dp | `OverlayService.ensureCard` |
+| FAB 길게 누르기 | 1000ms (기본 OFF, 설정 ON 시) | `OverlayService.makeDraggable` |
+| 자동 배너 감시 주기 | 1200ms (`AUTO_WATCH_INTERVAL_MS`) | `OverlayService` |
+| 캡처 숨김 대기 | 120ms, 재시도 25×50ms | `OverlayService` |
+| 결과 카드 폭 | 최대 360dp (자동 배너 최대 340dp) | `OverlayService` |
 
 ---
 
 ## 10. 인수인계 요약 (TL;DR)
 
-- **앱**: `com.pogoivoverlay`, v2.2.2(code 6), Kotlin/AGP 8.5.2/Gradle 8.7/JDK 17, minSdk 26/target 34.
-- **구조**: `MainActivity`(설정·기록) + `OverlayService`(캡처·오버레이) + `IvAnalyzer`(오케스트레이션)
-  + 순수 로직 6개(`VisualFeatureDetector`, `BarDetector`, `IvRankCalculator`, `ShowcaseCalculator`,
-  `EvaluatorSettings`, `HistoryRepository`, `RankingUpdater`, `AppUpdater`의 순수 부분)
+- **앱**: `com.pogoivoverlay`, **v3.1.0(code 8)**, Kotlin/AGP 8.5.2/Gradle 8.7/JDK 17, minSdk 26/target 34.
+- **구조**: `MainActivity`(3탭: 홈/보관함·비교/설정) + `OverlayService`(캡처·FAB 즉시 복구·루트 드래그 카드·자동 인식 배너) + `IvAnalyzer`(전체/경량 상단 OCR)
+  + 순수 로직(`VisualFeatureDetector`, `BarDetector`, `IvRankCalculator`, `ShowcaseCalculator`, `LegacyMoveDatabase`, `PowerUpCalculator`, `PokemonComparator`, `EvaluatorSettings`, `HistoryRepository`, `RankingUpdater`, `AppUpdater` 순수 부분)
   + `PokemonEvaluator.kt`(`PokemonDatabase` 포함).
-- **데이터**: `assets/pokemon_db.json`(1,754종/폼, `types`/`baseHeight`/`baseWeight`/`nRgb`/`sRgb`/`shinyDistinct`),
-  `assets/rankings_default.json`(PvPoke 3리그).
+- **데이터**: `assets/pokemon_db.json`(1,754종/폼), `assets/rankings_default.json`(PvPoke 3리그), `LegacyMoveDatabase.kt`(71종).
 - **릴리스**: 고정 키 `app/pogo-shared.keystore` 유지, **`versionCode`·`versionName`을 `app/build.gradle.kts`와
-  루트 `version.json` 두 곳에 함께** 올리고 `main` 푸시 → CI가 테스트·APK·Release `latest-build` 갱신.
-- **검증**: `./gradlew testDebugUnitTest` (116개), CI 그린 확인.
-- **주의**: 모든 인식은 휴리스틱이며, 사용자가 카드에서 `−/+`·이름 변경·폼/이로치/배경 칩·쇼케이스 입력으로
+  루트 `version.json` 두 곳에 함께** 올리고 `main` 푸시 → CI가 테스트(121개)·APK·Release `latest-build` 갱신.
+- **검증**: `./gradlew testDebugUnitTest` (121개), CI 그린 확인.
+- **주의**: 모든 인식은 휴리스틱이며, 사용자가 카드에서 `−/+`·이름 변경·폼/특수 5종 칩·쇼케이스 입력으로
   **직접 정정**할 수 있게 설계되어 있습니다. 새 기능도 이 "자동 + 1탭 정정" 패턴을 유지하세요.
