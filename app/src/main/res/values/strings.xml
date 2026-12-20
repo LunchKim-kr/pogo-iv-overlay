@@ -112,6 +112,7 @@
 
     <!-- 설정 탭: 오버레이 · 인식 -->
     <string name="title_overlay_options">오버레이 · 인식 옵션</string>
+    <string name="opt_auto_recognize_saved">저장된 포켓몬 화면 자동 표시 배너</string>
     <string name="opt_mini_card">연속 스캔 미니 카드 모드</string>
     <string name="opt_color_shiny">색상 기반 이로치 자동 추정</string>
     <string name="opt_long_press_stop">IV 버튼 길게 눌러(1초) 종료</string>

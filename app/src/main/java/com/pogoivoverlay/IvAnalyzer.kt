@@ -68,6 +68,13 @@ class IvAnalyzer : AutoCloseable {
         val visualNote: String? = null
     )
 
+    /** 자동 화면 감지 배너용 초경량 식별 결과. */
+    data class QuickIdentity(
+        val cp: Int,
+        val meta: PokemonMeta?,
+        val ocrOk: Boolean
+    )
+
     private data class OcrLine(val text: String, val top: Int?)
 
     private val koreanRecognizer: TextRecognizer? = try {
@@ -198,6 +205,86 @@ class IvAnalyzer : AutoCloseable {
             showcase = showcase,
             visualNote = note
         )
+    }
+
+    /**
+     * 자동 화면 감지 배너용 초경량 OCR:
+     * 1) 상단 CP 영역(y=2%~19%)만 먼저 읽어 저장된 [candidateCps]에 있는지 확인.
+     * 2) CP가 일치할 때만 중앙 이름 영역(y=32%~56%)을 읽어 종을 확정한다.
+     * 일치하는 CP가 없으면 즉시 null 반환해 배터리/CPU 사용을 최소화한다.
+     */
+    fun quickScanIdentity(bitmap: Bitmap, candidateCps: Set<Int>): QuickIdentity? {
+        if (candidateCps.isEmpty()) return null
+        val w = bitmap.width
+        val h = bitmap.height
+        if (w < 40 || h < 80) return null
+
+        val cpRes = recognizeCropBand(bitmap, 0.02f, 0.19f, latinFirstOnly = true)
+        val cp = parseCp(cpRes.text, cpRes.lines, h) ?: return null
+        if (cp !in candidateCps) return null
+
+        val nameRes = recognizeCropBand(bitmap, 0.32f, 0.56f, latinFirstOnly = false)
+        val meta = PokemonDatabase.findByNameLines(nameRes.lines.map { it.text })
+            ?: PokemonDatabase.findByName(nameRes.text)
+        return QuickIdentity(cp = cp, meta = meta, ocrOk = cpRes.text.isNotBlank())
+    }
+
+    private fun recognizeCropBand(
+        bitmap: Bitmap,
+        topRatio: Float,
+        bottomRatio: Float,
+        latinFirstOnly: Boolean
+    ): OcrResult {
+        val w = bitmap.width
+        val h = bitmap.height
+        val top = (h * topRatio).toInt().coerceIn(0, h - 1)
+        val bottom = (h * bottomRatio).toInt().coerceIn(top + 1, h)
+        val cropH = bottom - top
+        if (cropH < 12) return OcrResult("", emptyList())
+        var crop: Bitmap? = null
+        return try {
+            crop = Bitmap.createBitmap(bitmap, 0, top, w, cropH)
+            val recognizers = if (latinFirstOnly) {
+                listOfNotNull(latinRecognizer ?: koreanRecognizer)
+            } else {
+                listOfNotNull(koreanRecognizer, latinRecognizer)
+            }
+            val sb = StringBuilder()
+            val lines = ArrayList<OcrLine>()
+            for (rec in recognizers) {
+                try {
+                    val img = InputImage.fromBitmap(crop, 0)
+                    val res: Text = Tasks.await(rec.process(img), 3, TimeUnit.SECONDS)
+                    if (res.text.isNotBlank()) {
+                        sb.append(res.text).append('\n')
+                        for (block in res.textBlocks) {
+                            for (line in block.lines) {
+                                val t = line.text.trim()
+                                if (t.isNotEmpty()) {
+                                    lines.add(OcrLine(t, line.boundingBox?.top?.let { top + it } ?: top))
+                                }
+                            }
+                        }
+                    }
+                    // 한국어 OCR로 이미 포켓몬 이름이 잡혔으면 라틴 OCR 생략해 속도 최적화
+                    if (!latinFirstOnly && PokemonDatabase.findByNameLines(lines.map { it.text }) != null) {
+                        break
+                    }
+                } catch (ie: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    break
+                } catch (_: Throwable) {
+                }
+            }
+            OcrResult(sb.toString(), lines)
+        } catch (_: Throwable) {
+            OcrResult("", emptyList())
+        } finally {
+            try {
+                if (crop != null && crop !== bitmap && !crop.isRecycled) crop.recycle()
+            } catch (_: Throwable) {
+            }
+        }
     }
 
     override fun close() {

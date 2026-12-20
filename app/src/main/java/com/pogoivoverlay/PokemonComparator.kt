@@ -254,6 +254,119 @@ object PokemonComparator {
         return out
     }
 
+    data class SavedMatch(
+        val item: ComparedItem,
+        val group: SpeciesGroup,
+        val rankInGroup: Int,
+        val duplicateCpCount: Int
+    )
+
+    data class ComparisonSummary(
+        val groupTitle: String,
+        val groupSize: Int,
+        val keepCount: Int,
+        val transferCount: Int,
+        val role: KeepRole,
+        val reason: String,
+        val rankInGroup: Int,
+        val wasMerged: Boolean
+    )
+
+    /**
+     * 화면 상단에서 읽은 [cp]와(가능하면) [meta]로 저장된 기록 중 일치하는 개체를 찾고,
+     * 그룹 내 비교 역할과 순위를 함께 반환한다.
+     */
+    fun matchSavedSpecimen(
+        entries: List<HistoryEntry>,
+        cp: Int,
+        meta: PokemonMeta?,
+        config: EvaluatorConfig = EvaluatorSettings.current()
+    ): SavedMatch? {
+        if (entries.isEmpty() || cp <= 0) return null
+        val sameCp = entries.filter { it.cp == cp }
+        if (sameCp.isEmpty()) return null
+
+        val matched = if (meta != null) {
+            val targetBaseId = meta.speciesId.removeSuffix("_shadow")
+            val exactSpecies = sameCp.filter { e ->
+                e.speciesId?.removeSuffix("_shadow") == targetBaseId
+            }
+            if (exactSpecies.isNotEmpty()) {
+                exactSpecies
+            } else {
+                sameCp.filter { e ->
+                    val eMeta = e.speciesId?.let { sid ->
+                        PokemonDatabase.all.firstOrNull { it.speciesId == sid }
+                    }
+                    (eMeta != null && eMeta.dex == meta.dex) ||
+                        e.name.removePrefix("그림자 ").trim() == meta.baseKo
+                }
+            }
+        } else {
+            // 이름이 안 읽혔을 때는 CP가 완전히 유일할 때만 매칭한다(오인식 방지).
+            if (sameCp.size == 1) sameCp else emptyList()
+        }
+        if (matched.isEmpty()) return null
+
+        val matchedIds = matched.map { it.id }.toSet()
+        val groups = groupAndCompare(entries, groupByFamily = true, config = config)
+        var bestMatch: SavedMatch? = null
+        for (g in groups) {
+            g.items.forEachIndexed { idx, item ->
+                if (item.entry.id in matchedIds) {
+                    val candidate = SavedMatch(
+                        item = item,
+                        group = g,
+                        rankInGroup = idx + 1,
+                        duplicateCpCount = matched.size
+                    )
+                    if (bestMatch == null || item.role.priority < bestMatch!!.item.role.priority) {
+                        bestMatch = candidate
+                    }
+                }
+            }
+        }
+        return bestMatch
+    }
+
+    /** 스캔/수정된 특정 기록([entryId])이 보관함 그룹 내에서 어떤 위치인지 요약한다. */
+    fun summarizeForEntry(
+        entries: List<HistoryEntry>,
+        entryId: Long,
+        wasMerged: Boolean = false,
+        config: EvaluatorConfig = EvaluatorSettings.current()
+    ): ComparisonSummary? {
+        if (entries.isEmpty()) return null
+        val groups = groupAndCompare(entries, groupByFamily = true, config = config)
+        for (g in groups) {
+            val idx = g.items.indexOfFirst { it.entry.id == entryId }
+            if (idx >= 0) {
+                val item = g.items[idx]
+                return ComparisonSummary(
+                    groupTitle = g.title,
+                    groupSize = g.items.size,
+                    keepCount = g.keepCount,
+                    transferCount = g.transferCount,
+                    role = item.role,
+                    reason = item.reason,
+                    rankInGroup = idx + 1,
+                    wasMerged = wasMerged
+                )
+            }
+        }
+        return null
+    }
+
+    /** 결과 카드 보관함 비교 섹션용 문구. */
+    fun formatCardBanner(summary: ComparisonSummary): String {
+        val header = if (summary.wasMerged) {
+            "📦 이미 저장된 개체 (${summary.groupTitle} ${summary.groupSize}마리 중 #${summary.rankInGroup})"
+        } else {
+            "📦 보관함 비교 (${summary.groupTitle} ${summary.groupSize}마리 중 #${summary.rankInGroup})"
+        }
+        return "$header\n${summary.role.badge} · 보관 ${summary.keepCount} / 박사행 ${summary.transferCount}"
+    }
+
     /**
      * 포켓몬 GO 검색창에 붙여넣어 박사행 개체를 한 번에 찾을 수 있는 문자열 생성.
      * 예: `미뇽&cp512,cp641` 또는 여러 종이 섞여 있으면 `cp512,cp641`.

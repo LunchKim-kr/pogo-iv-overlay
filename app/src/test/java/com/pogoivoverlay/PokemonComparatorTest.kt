@@ -88,4 +88,56 @@ class PokemonComparatorTest {
         assertEquals(PokemonComparator.KeepRole.SHADOW_KEEP, roles[3L])
         assertTrue(groups.first().transferCount == 0)
     }
+
+    @Test
+    fun matchSavedSpecimenHandlesExactUniqueCpAndMismatch() {
+        val list = listOf(
+            entry(1, "dragonite", "망나뇽", 3700, 15, 15, 15, "FAMILY_DRATINI"),
+            entry(2, "dratini", "미뇽", 512, 10, 11, 12, "FAMILY_DRATINI"),
+            entry(3, "charizard", "리자몽", 512, 14, 14, 14, "FAMILY_CHARMANDER")
+        )
+        val dragoniteMeta = PokemonDatabase.findByKoreanName("망나뇽")
+        val exact = PokemonComparator.matchSavedSpecimen(list, 3700, dragoniteMeta)
+        assertNotNull(exact)
+        assertEquals(1L, exact!!.item.entry.id)
+        assertEquals(PokemonComparator.KeepRole.PERFECT, exact.item.role)
+        assertEquals(1, exact.rankInGroup)
+
+        // CP가 유일하면 이름 미인식(meta == null)이어도 매칭
+        val uniqueCpOnly = PokemonComparator.matchSavedSpecimen(list, 3700, null)
+        assertNotNull(uniqueCpOnly)
+        assertEquals(1L, uniqueCpOnly!!.item.entry.id)
+
+        // CP가 중복(512)인데 이름이 없으면 오인식 방지를 위해 null 반환
+        val ambiguous = PokemonComparator.matchSavedSpecimen(list, 512, null)
+        assertEquals(null, ambiguous)
+
+        // CP가 중복(512)이어도 이름이 있으면 정확히 구분
+        val dratiniMeta = PokemonDatabase.findByKoreanName("미뇽")
+        val disambiguated = PokemonComparator.matchSavedSpecimen(list, 512, dratiniMeta)
+        assertNotNull(disambiguated)
+        assertEquals(2L, disambiguated!!.item.entry.id)
+        assertEquals(PokemonComparator.KeepRole.TRANSFER, disambiguated.item.role)
+
+        // 저장되지 않은 CP는 null
+        assertEquals(null, PokemonComparator.matchSavedSpecimen(list, 9999, dragoniteMeta))
+    }
+
+    @Test
+    fun summarizeForEntryAndFormatCardBannerWork() {
+        val list = listOf(
+            entry(1, "dragonite", "망나뇽", 3700, 15, 15, 15, "FAMILY_DRATINI"),
+            entry(2, "dratini", "미뇽", 512, 10, 11, 12, "FAMILY_DRATINI")
+        )
+        val summary = PokemonComparator.summarizeForEntry(list, 2L, wasMerged = true)
+        assertNotNull(summary)
+        assertEquals(2, summary!!.groupSize)
+        assertEquals(1, summary.keepCount)
+        assertEquals(1, summary.transferCount)
+        assertEquals(PokemonComparator.KeepRole.TRANSFER, summary.role)
+
+        val banner = PokemonComparator.formatCardBanner(summary)
+        assertTrue(banner.contains("이미 저장된 개체"))
+        assertTrue(banner.contains("박사행 추천"))
+    }
 }

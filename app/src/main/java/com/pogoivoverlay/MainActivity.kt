@@ -205,6 +205,7 @@ class MainActivity : AppCompatActivity() {
         binding.spRaidTier.setSelection(EvaluatorSettings.TIER_OPTIONS.indexOf(cfg.minRaidTier).coerceAtLeast(0))
 
         binding.swProtectRare.isChecked = cfg.protectShinyAndBackground
+        binding.swAutoRecognizeSaved.isChecked = cfg.autoRecognizeSaved
         binding.swMiniCard.isChecked = cfg.miniCardMode
         binding.swColorShiny.isChecked = cfg.enableColorShinyDetection
         binding.swLongPressStop.isChecked = cfg.longPressStopsOverlay
@@ -243,6 +244,7 @@ class MainActivity : AppCompatActivity() {
             if (!suppressThresholdEvents) saveSettings()
         }
         binding.swProtectRare.setOnCheckedChangeListener(onSwitch)
+        binding.swAutoRecognizeSaved.setOnCheckedChangeListener(onSwitch)
         binding.swMiniCard.setOnCheckedChangeListener(onSwitch)
         binding.swColorShiny.setOnCheckedChangeListener(onSwitch)
         binding.swLongPressStop.setOnCheckedChangeListener(onSwitch)
@@ -296,6 +298,7 @@ class MainActivity : AppCompatActivity() {
         binding.spPvpTier.setSelection(EvaluatorSettings.TIER_OPTIONS.indexOf(cfg.minPvpMetaTier).coerceAtLeast(0))
         binding.spRaidTier.setSelection(EvaluatorSettings.TIER_OPTIONS.indexOf(cfg.minRaidTier).coerceAtLeast(0))
         binding.swProtectRare.isChecked = cfg.protectShinyAndBackground
+        binding.swAutoRecognizeSaved.isChecked = cfg.autoRecognizeSaved
         binding.swMiniCard.isChecked = cfg.miniCardMode
         binding.swColorShiny.isChecked = cfg.enableColorShinyDetection
         binding.swLongPressStop.isChecked = cfg.longPressStopsOverlay
@@ -326,7 +329,8 @@ class MainActivity : AppCompatActivity() {
             minPvpStatProductPercent = EvaluatorSettings.PVP_STAT_PCT_OPTIONS[pctIdx],
             enableColorShinyDetection = binding.swColorShiny.isChecked,
             miniCardMode = binding.swMiniCard.isChecked,
-            longPressStopsOverlay = binding.swLongPressStop.isChecked
+            longPressStopsOverlay = binding.swLongPressStop.isChecked,
+            autoRecognizeSaved = binding.swAutoRecognizeSaved.isChecked
         )
     }
 
@@ -335,6 +339,14 @@ class MainActivity : AppCompatActivity() {
         refreshThresholdLabels()
         refreshThresholdSummary()
         refreshGroupedView()
+        if (OverlayService.isRunning) {
+            try {
+                startService(Intent(this, OverlayService::class.java).apply {
+                    action = OverlayService.ACTION_SYNC_SETTINGS
+                })
+            } catch (_: Throwable) {
+            }
+        }
         Toast.makeText(this, R.string.toast_thresholds_saved, Toast.LENGTH_SHORT).show()
     }
 

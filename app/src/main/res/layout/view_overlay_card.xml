@@ -495,6 +495,23 @@
             android:textSize="11sp"
             android:visibility="gone" />
 
+        <!-- 보관함 동일 종/계열 비교 요약 (이미 저장되었거나 2마리 이상일 때 표시) -->
+        <TextView
+            android:id="@+id/tvSavedCompare"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="5dp"
+            android:background="@drawable/bg_league_box"
+            android:lineSpacingExtra="2dp"
+            android:paddingStart="8dp"
+            android:paddingTop="5dp"
+            android:paddingEnd="8dp"
+            android:paddingBottom="5dp"
+            android:textColor="#FFE1F5FE"
+            android:textSize="11sp"
+            android:textStyle="bold"
+            android:visibility="gone" />
+
         <!-- 리그별 순위 + 효율 + 진화 후보 -->
         <LinearLayout
             android:id="@+id/leagueBox"

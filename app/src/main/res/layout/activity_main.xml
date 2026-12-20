@@ -664,10 +664,18 @@
                             android:textStyle="bold" />
 
                         <com.google.android.material.switchmaterial.SwitchMaterial
-                            android:id="@+id/swMiniCard"
+                            android:id="@+id/swAutoRecognizeSaved"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:layout_marginTop="6dp"
+                            android:text="@string/opt_auto_recognize_saved"
+                            android:textColor="#33333D"
+                            android:textSize="13sp" />
+
+                        <com.google.android.material.switchmaterial.SwitchMaterial
+                            android:id="@+id/swMiniCard"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
                             android:text="@string/opt_mini_card"
                             android:textColor="#33333D"
                             android:textSize="13sp" />

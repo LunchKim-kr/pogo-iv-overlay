@@ -19,6 +19,7 @@ class EvaluatorSettingsTest {
         assertTrue(cfg.enableColorShinyDetection)
         assertFalse(cfg.miniCardMode)
         assertFalse(cfg.longPressStopsOverlay)
+        assertTrue(cfg.autoRecognizeSaved)
         assertTrue(EvaluatorSettings.isDefault(cfg))
         assertEquals(cfg, EvaluatorSettings.fromMap(emptyMap()))
     }
@@ -98,7 +99,8 @@ class EvaluatorSettingsTest {
             minPvpStatProductPercent = 98.0,
             enableColorShinyDetection = false,
             miniCardMode = true,
-            longPressStopsOverlay = true
+            longPressStopsOverlay = true,
+            autoRecognizeSaved = false
         )
         assertEquals(cfg, EvaluatorSettings.fromMap(EvaluatorSettings.toMap(cfg)))
     }

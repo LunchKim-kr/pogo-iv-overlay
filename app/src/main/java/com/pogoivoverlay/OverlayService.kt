@@ -48,6 +48,7 @@ import com.pogoivoverlay.databinding.ItemPickerNameBinding
 import com.pogoivoverlay.databinding.ViewNamePickerBinding
 import com.pogoivoverlay.databinding.ViewOverlayButtonBinding
 import com.pogoivoverlay.databinding.ViewOverlayCardBinding
+import com.pogoivoverlay.databinding.ViewSavedBannerBinding
 import com.pogoivoverlay.databinding.ViewShowcaseInputBinding
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
@@ -76,6 +77,12 @@ class OverlayService : Service() {
     private var showcaseBinding: ViewShowcaseInputBinding? = null
     private var showcaseParams: WindowManager.LayoutParams? = null
     private var pendingSizeTag: String? = null
+
+    private var bannerBinding: ViewSavedBannerBinding? = null
+    private var bannerParams: WindowManager.LayoutParams? = null
+    private var shownBannerKey: String? = null
+    private var dismissedBannerEntryId: Long? = null
+    private var autoWatchRunnable: Runnable? = null
 
     private var mediaProjection: MediaProjection? = null
     private var projectionCallback: MediaProjection.Callback? = null
@@ -154,6 +161,16 @@ class OverlayService : Service() {
                 return START_NOT_STICKY
             }
 
+            ACTION_SYNC_SETTINGS -> {
+                if (!EvaluatorSettings.current().autoRecognizeSaved) {
+                    hideSavedBanner()
+                    dismissedBannerEntryId = null
+                } else if (isRunning) {
+                    scheduleAutoWatch()
+                }
+                return START_NOT_STICKY
+            }
+
             ACTION_START -> {
                 val resultCode = intent.getIntExtra(EXTRA_RESULT_CODE, Activity.RESULT_CANCELED)
                 val data = IntentCompat.getParcelableExtra(intent, EXTRA_RESULT_DATA, Intent::class.java)
@@ -176,6 +193,7 @@ class OverlayService : Service() {
                     }
                     showFab()
                     isRunning = true
+                    scheduleAutoWatch()
                 }
                 return START_NOT_STICKY
             }
@@ -191,6 +209,7 @@ class OverlayService : Service() {
             createVirtualDisplay(projection)
             clampViewIntoScreen(fabBinding?.root, fabParams)
             clampViewIntoScreen(cardBinding?.root, cardParams)
+            clampViewIntoScreen(bannerBinding?.root, bannerParams)
         }
     }
 
@@ -229,6 +248,16 @@ class OverlayService : Service() {
             cardParams?.let { p ->
                 p.x = ((size.x - p.width) / 2).coerceAtLeast(0)
                 p.y = (size.y * 0.10f).toInt()
+                try {
+                    windowManager.updateViewLayout(b.root, p)
+                } catch (_: Throwable) {
+                }
+            }
+        }
+        bannerBinding?.let { b ->
+            bannerParams?.let { p ->
+                p.x = ((size.x - p.width) / 2).coerceAtLeast(0)
+                p.y = (size.y * 0.74f).toInt()
                 try {
                     windowManager.updateViewLayout(b.root, p)
                 } catch (_: Throwable) {
@@ -1018,6 +1047,182 @@ class OverlayService : Service() {
         if (Math.abs(value - Math.round(value)) < 0.001) Math.round(value).toString()
         else String.format(Locale.US, "%.2f", value)
 
+    // ------------------------------------------------------------ 저장된 포켓몬 자동 표시 배너
+
+    private fun saveBannerPosition(x: Int, y: Int) {
+        uiPrefs().edit().putInt(KEY_BANNER_X, x).putInt(KEY_BANNER_Y, y).apply()
+    }
+
+    private fun ensureBanner(): ViewSavedBannerBinding? {
+        bannerBinding?.let { return it }
+        val binding = try {
+            ViewSavedBannerBinding.inflate(LayoutInflater.from(this))
+        } catch (_: Throwable) {
+            return null
+        }
+        val size = screenSize()
+        val width = minOf(size.x - dp(28), dp(340)).coerceAtLeast(dp(220))
+        val prefs = uiPrefs()
+        val defaultX = ((size.x - width) / 2).coerceAtLeast(0)
+        val defaultY = (size.y * 0.74f).toInt()
+        val savedX = prefs.getInt(KEY_BANNER_X, defaultX).coerceIn(0, (size.x - width).coerceAtLeast(0))
+        val savedY = prefs.getInt(KEY_BANNER_Y, defaultY).coerceIn(0, (size.y - dp(72)).coerceAtLeast(0))
+
+        val params = WindowManager.LayoutParams(
+            width,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = savedX
+            y = savedY
+        }
+
+        binding.btnBannerClose.setOnClickListener {
+            val matchId = shownBannerKey?.substringBefore(":")?.toLongOrNull()
+            if (matchId != null) dismissedBannerEntryId = matchId
+            hideSavedBanner()
+        }
+
+        makeDraggable(
+            touchView = binding.root,
+            targetView = binding.root,
+            params = params,
+            onTap = { openHistoryInApp() },
+            onMoved = { nx, ny -> saveBannerPosition(nx, ny) }
+        )
+
+        return try {
+            windowManager.addView(binding.root, params)
+            bannerBinding = binding
+            bannerParams = params
+            binding
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private fun bannerRoleColors(role: PokemonComparator.KeepRole): Pair<Int, Int> = when (role) {
+        PokemonComparator.KeepRole.PERFECT,
+        PokemonComparator.KeepRole.RAID_PRIMARY -> 0xFFFFE082.toInt() to 0xFF3E2723.toInt()
+        PokemonComparator.KeepRole.PVP_GREAT_BEST,
+        PokemonComparator.KeepRole.PVP_ULTRA_BEST -> 0xFFB3E5FC.toInt() to 0xFF01579B.toInt()
+        PokemonComparator.KeepRole.SHADOW_KEEP -> 0xFFE1BEE7.toInt() to 0xFF4A148C.toInt()
+        PokemonComparator.KeepRole.SPECIAL_KEEP,
+        PokemonComparator.KeepRole.TRADE_CANDIDATE -> 0xFFD1C4E9.toInt() to 0xFF311B92.toInt()
+        PokemonComparator.KeepRole.SHOWCASE_BEST -> 0xFFFFECB3.toInt() to 0xFF4E342E.toInt()
+        PokemonComparator.KeepRole.BACKUP_KEEP -> 0xFFC8E6C9.toInt() to 0xFF1B5E20.toInt()
+        PokemonComparator.KeepRole.TRANSFER -> 0xFFFFCDD2.toInt() to 0xFFB71C1C.toInt()
+    }
+
+    private fun showSavedBanner(match: PokemonComparator.SavedMatch) {
+        if (destroyed) return
+        if (cardBinding != null || pickerBinding != null || showcaseBinding != null) return
+        if (dismissedBannerEntryId == match.item.entry.id) return
+
+        val key = "${match.item.entry.id}:${match.item.role.name}:${match.group.items.size}:${match.rankInGroup}"
+        if (shownBannerKey == key && bannerBinding?.root?.visibility == View.VISIBLE) return
+
+        val binding = ensureBanner() ?: return
+        val e = match.item.entry
+        val (badgeBg, badgeText) = bannerRoleColors(match.item.role)
+        binding.tvBannerBadge.text = match.item.role.badge
+        binding.tvBannerBadge.backgroundTintList = ColorStateList.valueOf(badgeBg)
+        binding.tvBannerBadge.setTextColor(badgeText)
+        val cpText = e.cp?.let { " · CP $it" } ?: ""
+        binding.tvBannerTitle.text = "📦 ${e.name}$cpText"
+        binding.tvBannerIv.text = "${e.atk}/${e.def}/${e.sta} (${e.ivPercentText}) · ${match.group.title} ${match.group.items.size}마리 중 #${match.rankInGroup}"
+        val extraDup = if (match.duplicateCpCount > 1) " (동일 CP ${match.duplicateCpCount}마리)" else ""
+        binding.tvBannerReason.text = "${match.item.reason}$extraDup"
+        binding.root.visibility = View.VISIBLE
+        shownBannerKey = key
+    }
+
+    private fun hideSavedBanner() {
+        shownBannerKey = null
+        bannerBinding?.root?.visibility = View.GONE
+    }
+
+    private fun scheduleAutoWatch() {
+        val handler = captureHandler ?: return
+        autoWatchRunnable?.let { handler.removeCallbacks(it) }
+        val r = Runnable { runAutoWatchTick() }
+        autoWatchRunnable = r
+        handler.postDelayed(r, AUTO_WATCH_INTERVAL_MS)
+    }
+
+    private fun runAutoWatchTick() {
+        if (destroyed || !isRunning) return
+        val enabled = EvaluatorSettings.current().autoRecognizeSaved
+        if (!enabled) {
+            mainHandler.post { if (!destroyed) hideSavedBanner() }
+            scheduleAutoWatch()
+            return
+        }
+        if (pendingCapture.get() || cardBinding != null || pickerBinding != null || showcaseBinding != null) {
+            scheduleAutoWatch()
+            return
+        }
+        val entries = HistoryRepository.all()
+        if (entries.isEmpty()) {
+            mainHandler.post { if (!destroyed) hideSavedBanner() }
+            scheduleAutoWatch()
+            return
+        }
+        val reader = imageReader
+        if (reader == null) {
+            scheduleAutoWatch()
+            return
+        }
+        val image: Image? = try {
+            reader.acquireLatestImage()
+        } catch (_: Throwable) {
+            null
+        }
+        if (image == null) {
+            scheduleAutoWatch()
+            return
+        }
+        val bitmap: Bitmap? = try {
+            val bmp = imageToBitmap(image)
+            image.close()
+            bmp
+        } catch (_: Throwable) {
+            try {
+                image.close()
+            } catch (_: Throwable) {
+            }
+            null
+        }
+        if (bitmap == null) {
+            scheduleAutoWatch()
+            return
+        }
+        val candidateCps = entries.mapNotNull { it.cp }.toSet()
+        val identity = try {
+            analyzer?.quickScanIdentity(bitmap, candidateCps)
+        } catch (_: Throwable) {
+            null
+        }
+        if (!bitmap.isRecycled) bitmap.recycle()
+
+        val match = identity?.let {
+            PokemonComparator.matchSavedSpecimen(entries, it.cp, it.meta, EvaluatorSettings.current())
+        }
+        mainHandler.post {
+            if (destroyed) return@post
+            if (match != null) {
+                showSavedBanner(match)
+            } else {
+                dismissedBannerEntryId = null
+                hideSavedBanner()
+            }
+        }
+        scheduleAutoWatch()
+    }
+
     // ------------------------------------------------------------ capture flow
 
     private fun onFabTapped() {
@@ -1032,6 +1237,7 @@ class OverlayService : Service() {
         }
         closePicker()
         closeShowcaseInput()
+        hideSavedBanner()
         scheduleCaptureTimeout()
         handler.post capture@{
             if (destroyed) return@capture
@@ -1213,8 +1419,35 @@ class OverlayService : Service() {
         curHistoryId = saved.id
         curHistoryCreatedAt = saved.timestamp
         curMergedIntoExisting = merged
+        updateSavedCompareUi()
         if (merged) {
             updateCardNoteOnly()
+        }
+    }
+
+    private fun updateSavedCompareUi() {
+        val binding = cardBinding ?: return
+        val id = curHistoryId
+        if (id == null) {
+            binding.tvSavedCompare.visibility = View.GONE
+            return
+        }
+        val summary = PokemonComparator.summarizeForEntry(
+            entries = HistoryRepository.all(),
+            entryId = id,
+            wasMerged = curMergedIntoExisting,
+            config = EvaluatorSettings.current()
+        )
+        if (summary != null && (summary.wasMerged || summary.groupSize >= 2)) {
+            binding.tvSavedCompare.text = PokemonComparator.formatCardBanner(summary)
+            binding.tvSavedCompare.visibility = View.VISIBLE
+            val curDetail = binding.tvMiniDetail.text?.toString().orEmpty()
+            val tag = "📦 ${summary.groupSize}마리 중 ${summary.role.badge}"
+            if (!curDetail.contains("📦")) {
+                binding.tvMiniDetail.text = if (curDetail.isBlank()) tag else "$curDetail\n$tag"
+            }
+        } else {
+            binding.tvSavedCompare.visibility = View.GONE
         }
     }
 
@@ -1254,6 +1487,7 @@ class OverlayService : Service() {
         if (!HistoryRepository.update(entry)) {
             HistoryRepository.add(entry)
         }
+        updateSavedCompareUi()
     }
 
     private fun formatPct(value: Double): String = String.format(Locale.US, "%.1f%%", value)
@@ -1582,6 +1816,18 @@ class OverlayService : Service() {
         }
         cardBinding = null
         cardParams = null
+        autoWatchRunnable?.let { r -> captureHandler?.removeCallbacks(r) }
+        autoWatchRunnable = null
+        bannerBinding?.let {
+            try {
+                windowManager.removeView(it.root)
+            } catch (_: Throwable) {
+            }
+        }
+        bannerBinding = null
+        bannerParams = null
+        shownBannerKey = null
+        dismissedBannerEntryId = null
         try {
             analyzer?.close()
         } catch (_: Throwable) {
@@ -1596,6 +1842,7 @@ class OverlayService : Service() {
         const val ACTION_START = "com.pogoivoverlay.action.START_OVERLAY"
         const val ACTION_STOP = "com.pogoivoverlay.action.STOP_OVERLAY"
         const val ACTION_RESET_POSITIONS = "com.pogoivoverlay.action.RESET_POSITIONS"
+        const val ACTION_SYNC_SETTINGS = "com.pogoivoverlay.action.SYNC_SETTINGS"
         const val EXTRA_RESULT_CODE = "extra_result_code"
         const val EXTRA_RESULT_DATA = "extra_result_data"
 
@@ -1604,6 +1851,9 @@ class OverlayService : Service() {
         private const val KEY_FAB_Y = "fab_y"
         private const val KEY_CARD_X = "card_x"
         private const val KEY_CARD_Y = "card_y"
+        private const val KEY_BANNER_X = "banner_x"
+        private const val KEY_BANNER_Y = "banner_y"
+        private const val AUTO_WATCH_INTERVAL_MS = 1200L
 
         private const val CHANNEL_ID = "pogo_iv_overlay_channel"
         private const val NOTIFICATION_ID = 1001

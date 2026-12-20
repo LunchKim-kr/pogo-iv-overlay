@@ -22,7 +22,8 @@ data class EvaluatorConfig(
     val minPvpStatProductPercent: Double = DEFAULT_MIN_PVP_STAT_PCT,
     val enableColorShinyDetection: Boolean = DEFAULT_ENABLE_COLOR_SHINY,
     val miniCardMode: Boolean = DEFAULT_MINI_CARD_MODE,
-    val longPressStopsOverlay: Boolean = DEFAULT_LONG_PRESS_STOPS
+    val longPressStopsOverlay: Boolean = DEFAULT_LONG_PRESS_STOPS,
+    val autoRecognizeSaved: Boolean = DEFAULT_AUTO_RECOGNIZE_SAVED
 ) {
     /** 고개체 기준선을 0..1 비율로. */
     val minHighIvFraction: Double get() = minHighIvPercent / 100.0
@@ -53,6 +54,7 @@ data class EvaluatorConfig(
         const val DEFAULT_ENABLE_COLOR_SHINY = true
         const val DEFAULT_MINI_CARD_MODE = false
         const val DEFAULT_LONG_PRESS_STOPS = false
+        const val DEFAULT_AUTO_RECOGNIZE_SAVED = true
 
         /** 티어 문자열 순서(S가 가장 높음). 알 수 없는 값은 9. */
         fun tierRank(tier: String): Int = PokemonDatabase.tierOrder(tier)
@@ -88,6 +90,7 @@ object EvaluatorSettings {
     const val KEY_COLOR_SHINY = "enableColorShinyDetection"
     const val KEY_MINI_CARD = "miniCardMode"
     const val KEY_LONG_PRESS_STOPS = "longPressStopsOverlay"
+    const val KEY_AUTO_RECOGNIZE_SAVED = "autoRecognizeSaved"
 
     val HIGH_IV_OPTIONS: List<Int> = listOf(70, 75, 80, 82, 85, 87, 89, 91, 93, 96, 98, 100)
     val PVP_RANK_OPTIONS: List<Int> = listOf(20, 50, 100, 200, 300, 500)
@@ -106,7 +109,8 @@ object EvaluatorSettings {
         KEY_MIN_PVP_STAT_PCT,
         KEY_COLOR_SHINY,
         KEY_MINI_CARD,
-        KEY_LONG_PRESS_STOPS
+        KEY_LONG_PRESS_STOPS,
+        KEY_AUTO_RECOGNIZE_SAVED
     )
 
     @Volatile
@@ -156,7 +160,8 @@ object EvaluatorSettings {
         minPvpStatProductPercent = clampPvpStatPct(config.minPvpStatProductPercent),
         enableColorShinyDetection = config.enableColorShinyDetection,
         miniCardMode = config.miniCardMode,
-        longPressStopsOverlay = config.longPressStopsOverlay
+        longPressStopsOverlay = config.longPressStopsOverlay,
+        autoRecognizeSaved = config.autoRecognizeSaved
     )
 
     fun clampPercent(value: Int): Int = value.coerceIn(MIN_HIGH_IV, MAX_HIGH_IV)
@@ -188,7 +193,8 @@ object EvaluatorSettings {
         KEY_MIN_PVP_STAT_PCT to String.format(Locale.US, "%.1f", config.minPvpStatProductPercent),
         KEY_COLOR_SHINY to config.enableColorShinyDetection.toString(),
         KEY_MINI_CARD to config.miniCardMode.toString(),
-        KEY_LONG_PRESS_STOPS to config.longPressStopsOverlay.toString()
+        KEY_LONG_PRESS_STOPS to config.longPressStopsOverlay.toString(),
+        KEY_AUTO_RECOGNIZE_SAVED to config.autoRecognizeSaved.toString()
     )
 
     /** SharedPreferences 문자열 맵 -> 기준선. 없거나 깨진 값은 기본값으로 대체한다. */
@@ -203,6 +209,7 @@ object EvaluatorSettings {
         val colorShiny = map[KEY_COLOR_SHINY]?.trim()?.toBooleanStrictOrNull() ?: def.enableColorShinyDetection
         val miniCard = map[KEY_MINI_CARD]?.trim()?.toBooleanStrictOrNull() ?: def.miniCardMode
         val longPress = map[KEY_LONG_PRESS_STOPS]?.trim()?.toBooleanStrictOrNull() ?: def.longPressStopsOverlay
+        val autoSaved = map[KEY_AUTO_RECOGNIZE_SAVED]?.trim()?.toBooleanStrictOrNull() ?: def.autoRecognizeSaved
         return EvaluatorConfig(
             minHighIvPercent = clampPercent(percent),
             maxPvpRank = clampPvpRank(rank),
@@ -212,7 +219,8 @@ object EvaluatorSettings {
             minPvpStatProductPercent = clampPvpStatPct(statPct),
             enableColorShinyDetection = colorShiny,
             miniCardMode = miniCard,
-            longPressStopsOverlay = longPress
+            longPressStopsOverlay = longPress,
+            autoRecognizeSaved = autoSaved
         )
     }
 
