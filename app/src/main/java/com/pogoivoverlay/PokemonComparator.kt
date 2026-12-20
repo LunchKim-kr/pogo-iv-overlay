@@ -1,0 +1,273 @@
+package com.pogoivoverlay
+
+/**
+ * 저장된 기록들을 동일 포켓몬(또는 진화 계열)으로 묶어 비교하고,
+ * 각 개체에 보관/1군/배틀리그/쇼케이스/교환/박사행 역할을 자동 부여한다.
+ * 순수 Kotlin(android.* 의존 없음)으로 JVM 단위 테스트가 가능하다.
+ */
+object PokemonComparator {
+
+    enum class KeepRole(val priority: Int, val badge: String, val isKeep: Boolean) {
+        PERFECT(0, "👑 100% 보관", true),
+        RAID_PRIMARY(1, "👑 레이드/마스터 1군", true),
+        PVP_GREAT_BEST(2, "⚔️ 슈퍼리그 1등", true),
+        PVP_ULTRA_BEST(3, "⚔️ 하이퍼리그 1등", true),
+        SHADOW_KEEP(4, "👤 그림자 핵심", true),
+        SPECIAL_KEEP(5, "💎 특수개체 보관", true),
+        SHOWCASE_BEST(6, "🏆 쇼케이스 1등", true),
+        TRADE_CANDIDATE(7, "🤝 교환 추천", true),
+        BACKUP_KEEP(8, "🌟 예비 보관", true),
+        TRANSFER(9, "🗑️ 박사행 추천", false)
+    }
+
+    data class ComparedItem(
+        val entry: HistoryEntry,
+        val role: KeepRole,
+        val reason: String,
+        val tags: List<String>
+    )
+
+    data class SpeciesGroup(
+        val groupKey: String,
+        val title: String,
+        val items: List<ComparedItem>,
+        val keepCount: Int,
+        val transferCount: Int,
+        val transferSearchQuery: String?
+    )
+
+    /**
+     * [entries]를 진화계열([groupByFamily]=true) 또는 동일 종([groupByFamily]=false)으로 묶고
+     * 각 개체의 보관/박사행 역할을 판정한다.
+     */
+    fun groupAndCompare(
+        entries: List<HistoryEntry>,
+        groupByFamily: Boolean = true,
+        config: EvaluatorConfig = EvaluatorSettings.current()
+    ): List<SpeciesGroup> {
+        if (entries.isEmpty()) return emptyList()
+        val cfg = EvaluatorSettings.sanitize(config)
+
+        val buckets = LinkedHashMap<String, MutableList<HistoryEntry>>()
+        val titles = HashMap<String, String>()
+
+        for (e in entries) {
+            val (key, title) = groupKeyAndTitle(e, groupByFamily)
+            buckets.getOrPut(key) { ArrayList() }.add(e)
+            if (key !in titles) titles[key] = title
+        }
+
+        val groups = ArrayList<SpeciesGroup>(buckets.size)
+        for ((key, list) in buckets) {
+            val compared = compareGroup(list, cfg)
+            val keepCount = compared.count { it.role.isKeep }
+            val transferItems = compared.filter { !it.role.isKeep }.map { it.entry }
+            val query = buildTransferSearchQuery(transferItems)
+            groups.add(
+                SpeciesGroup(
+                    groupKey = key,
+                    title = titles[key] ?: list.first().name,
+                    items = compared,
+                    keepCount = keepCount,
+                    transferCount = transferItems.size,
+                    transferSearchQuery = query
+                )
+            )
+        }
+
+        // 비교 가능한(2마리+) 종 우선 -> 박사행 추천 있는 종 우선 -> 마릿수 내림차순 -> 최신순
+        return groups.sortedWith(
+            compareByDescending<SpeciesGroup> { it.items.size >= 2 }
+                .thenByDescending { it.transferCount > 0 }
+                .thenByDescending { it.items.size }
+                .thenByDescending { it.items.maxOfOrNull { item -> item.entry.timestamp } ?: 0L }
+        )
+    }
+
+    private fun groupKeyAndTitle(entry: HistoryEntry, groupByFamily: Boolean): Pair<String, String> {
+        val meta = entry.speciesId?.let { sid ->
+            PokemonDatabase.all.firstOrNull { it.speciesId == sid }
+        }
+        if (groupByFamily) {
+            val famKey = entry.familyKey
+                ?: meta?.familyId
+                ?: meta?.baseKo
+                ?: entry.speciesId?.removeSuffix("_shadow")
+                ?: entry.name
+            val label = meta?.let { familyDisplayTitle(it) } ?: entry.name
+            return famKey to label
+        }
+        val speciesKey = entry.speciesId?.removeSuffix("_shadow") ?: entry.name
+        val label = meta?.baseKo ?: entry.name.removePrefix("그림자 ").trim()
+        return speciesKey to label
+    }
+
+    private fun familyDisplayTitle(meta: PokemonMeta): String {
+        val famId = meta.familyId ?: return meta.baseKo
+        val sameFam = PokemonDatabase.all.filter { it.familyId == famId && !it.shadow && !it.mega }
+        val top = sameFam.maxWithOrNull(
+            compareBy<PokemonMeta>({ it.evolutions.isEmpty() }, { it.baseAtk + it.baseDef + it.baseSta })
+        )
+        return if (sameFam.size > 1 && top != null) "${top.baseKo} 계열" else meta.baseKo
+    }
+
+    private fun compareGroup(list: List<HistoryEntry>, cfg: EvaluatorConfig): List<ComparedItem> {
+        val assigned = HashMap<Long, Pair<KeepRole, String>>()
+        val raidSorted = list.sortedWith(
+            compareByDescending<HistoryEntry> { it.ivTotal == 45 }
+                .thenByDescending { it.atk == 15 && it.ivTotal >= 43 }
+                .thenByDescending { it.atk }
+                .thenByDescending { it.ivTotal }
+                .thenByDescending { it.cp ?: 0 }
+        )
+
+        // 1) 100% 개체 전부 보관
+        for (e in list) {
+            if (e.ivTotal == 45) {
+                assigned[e.id] = KeepRole.PERFECT to "완벽 개체(15/15/15) · 최우선 보관"
+            }
+        }
+
+        // 2) 레이드 / 마스터 1군 (100%가 없으면 최고 1마리, 96%+ 공15는 모두 최우선)
+        val bestRaid = raidSorted.firstOrNull { !isShadowEntry(it) }
+        for (e in raidSorted) {
+            if (e.id in assigned) continue
+            val isShadow = isShadowEntry(e)
+            if (isShadow) continue
+            val isTopPriority = e.atk == 15 && e.ivTotal >= 43 // 96~100%
+            val isHighEnough = e.ivTotal >= 41 && cfg.isHighIv(e.ivPercent / 100.0) // 91%+
+            when {
+                isTopPriority -> {
+                    assigned[e.id] = KeepRole.RAID_PRIMARY to "공15 · ${e.ivPercentText} 최우선 육성 개체"
+                }
+                bestRaid != null && e.id == bestRaid.id && isHighEnough -> {
+                    assigned[e.id] = KeepRole.RAID_PRIMARY to "보유 중 최고 개체(${e.atk}/${e.def}/${e.sta} · ${e.ivPercentText})"
+                }
+                isHighEnough && (bestRaid == null || e.ivTotal >= bestRaid.ivTotal - 1) && assigned.values.count { it.first == KeepRole.BACKUP_KEEP } < 1 -> {
+                    assigned[e.id] = KeepRole.BACKUP_KEEP to "고개체(${e.ivPercentText}) 예비 보관"
+                }
+            }
+        }
+
+        // 3) 슈퍼리그 1등 (함정 제외, 기준 순위·티어 통과)
+        val greatBest = list
+            .filter { e ->
+                e.greatRank != null &&
+                    !e.greatCpTrap &&
+                    cfg.allowsPvpRank(e.greatRank) &&
+                    cfg.allowsPvpTier(e.greatTier)
+            }
+            .minByOrNull { it.greatRank!! }
+        if (greatBest != null && greatBest.id !in assigned) {
+            assigned[greatBest.id] = KeepRole.PVP_GREAT_BEST to
+                "슈퍼리그 #${greatBest.greatRank} · 그룹 내 1등"
+        }
+
+        // 4) 하이퍼리그 1등
+        val ultraBest = list
+            .filter { e ->
+                e.ultraRank != null &&
+                    !e.ultraCpTrap &&
+                    cfg.allowsPvpRank(e.ultraRank) &&
+                    cfg.allowsPvpTier(e.ultraTier)
+            }
+            .minByOrNull { it.ultraRank!! }
+        if (ultraBest != null && ultraBest.id !in assigned) {
+            assigned[ultraBest.id] = KeepRole.PVP_ULTRA_BEST to
+                "하이퍼리그 #${ultraBest.ultraRank} · 그룹 내 1등"
+        }
+
+        // 5) 그림자 핵심
+        val shadows = list.filter { isShadowEntry(it) }.sortedWith(
+            compareByDescending<HistoryEntry> { it.atk }
+                .thenByDescending { it.ivTotal }
+        )
+        shadows.forEachIndexed { idx, s ->
+            if (s.id in assigned) return@forEachIndexed
+            if (idx == 0 || s.ivTotal >= 35 || (s.atk >= 12 && s.ivTotal >= 33)) {
+                assigned[s.id] = KeepRole.SHADOW_KEEP to "그림자 공격 +20% · 정화 금지 보관"
+            }
+        }
+
+        // 6) 쇼케이스 1등 (850점 이상 최고점)
+        val showcaseBest = list
+            .filter { (it.showcaseScore ?: 0) >= 850 }
+            .maxByOrNull { it.showcaseScore!! }
+        if (showcaseBest != null && showcaseBest.id !in assigned) {
+            assigned[showcaseBest.id] = KeepRole.SHOWCASE_BEST to
+                "쇼케이스 예상 ${showcaseBest.showcaseScore}점 · 그룹 내 1등"
+        }
+
+        // 7) 특수개체 보호 (거다이/다이맥스/배경/이로치)
+        for (e in list) {
+            if (e.id in assigned) continue
+            if (!cfg.protectShinyAndBackground) continue
+            when {
+                e.isGigantamax -> assigned[e.id] = KeepRole.SPECIAL_KEEP to "거다이맥스 소장/보관"
+                e.hasBackground -> assigned[e.id] = KeepRole.SPECIAL_KEEP to "스페셜 배경 소장/보관"
+                e.isDynamax -> assigned[e.id] = KeepRole.SPECIAL_KEEP to "다이맥스 보관"
+                e.isShiny -> assigned[e.id] = KeepRole.TRADE_CANDIDATE to "이로치 · 보관 또는 반짝교환 추천"
+            }
+        }
+
+        // 8) 나머지 개체 → 박사행 추천 (구체적 사유 생성)
+        val leaderDesc = bestRaid?.let {
+            val cpPart = it.cp?.let { c -> "CP $c " } ?: ""
+            "${cpPart}(${it.atk}/${it.def}/${it.sta})"
+        }
+        val items = list.map { e ->
+            val tags = buildTags(e)
+            val pair = assigned[e.id] ?: run {
+                val reason = when {
+                    e.greatCpTrap || e.ultraCpTrap -> "CP 상한 함정 · 상위 개체 보유로 박사행 추천"
+                    leaderDesc != null && bestRaid != null && bestRaid.id != e.id ->
+                        "$leaderDesc 보다 하위 호환 · 박사행 추천"
+                    e.ivTotal <= 40 ->
+                        "${e.ivPercentText} (89% 이하 일반 개체) · 박사행 추천"
+                    else -> "중복/하위 개체 · 박사행 추천"
+                }
+                KeepRole.TRANSFER to reason
+            }
+            ComparedItem(entry = e, role = pair.first, reason = pair.second, tags = tags)
+        }
+
+        return items.sortedWith(
+            compareBy<ComparedItem> { it.role.priority }
+                .thenByDescending { it.entry.ivTotal }
+                .thenByDescending { it.entry.cp ?: 0 }
+        )
+    }
+
+    private fun isShadowEntry(e: HistoryEntry): Boolean =
+        e.formLabel == PokemonDatabase.FORM_SHADOW || (e.speciesId?.endsWith("_shadow") == true)
+
+    private fun buildTags(e: HistoryEntry): List<String> {
+        val out = ArrayList<String>(5)
+        if (isShadowEntry(e)) out.add("👤 그림자")
+        if (e.isPurified) out.add("💫 정화")
+        if (e.isGigantamax) out.add("🔥 거다이")
+        else if (e.isDynamax) out.add("⚡ 다이맥스")
+        if (e.isShiny) out.add("✨ 이로치")
+        if (e.hasBackground) out.add("🖼️ 배경")
+        if (e.greatCpTrap || e.ultraCpTrap) out.add("⚠️ CP함정")
+        e.showcaseScore?.let { out.add("🏆 ${it}점") }
+        return out
+    }
+
+    /**
+     * 포켓몬 GO 검색창에 붙여넣어 박사행 개체를 한 번에 찾을 수 있는 문자열 생성.
+     * 예: `미뇽&cp512,cp641` 또는 여러 종이 섞여 있으면 `cp512,cp641`.
+     */
+    fun buildTransferSearchQuery(transferEntries: List<HistoryEntry>): String? {
+        val withCp = transferEntries.filter { it.cp != null && it.cp > 0 }
+        if (withCp.isEmpty()) return null
+        val distinctCps = withCp.map { it.cp!! }.distinct().sorted()
+        val cpPart = distinctCps.joinToString(",") { "cp$it" }
+        val distinctBaseNames = withCp.map { it.name.removePrefix("그림자 ").trim() }.distinct()
+        return if (distinctBaseNames.size == 1 && distinctBaseNames[0].isNotBlank() && distinctBaseNames[0] != "이름 미인식") {
+            "${distinctBaseNames[0]}&$cpPart"
+        } else {
+            cpPart
+        }
+    }
+}

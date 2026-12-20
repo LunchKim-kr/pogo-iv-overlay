@@ -43,16 +43,41 @@ data class HistoryEntry(
     /** 폼 이름: 일반 / 알로라 / 가라르 / 히스이 / 팔데아 / 그림자 / 메가. */
     val formLabel: String? = null,
     /** 🏆 쇼케이스 예상 점수(키·몸무게를 알 때만). */
-    val showcaseScore: Int? = null
+    val showcaseScore: Int? = null,
+    /** 💫 정화됨 표시. */
+    val isPurified: Boolean = false,
+    /** ⚡ 다이맥스 표시. */
+    val isDynamax: Boolean = false,
+    /** 🔥 거다이맥스 표시. */
+    val isGigantamax: Boolean = false,
+    /** CP 상한 함정 여부(슈퍼/하이퍼). */
+    val greatCpTrap: Boolean = false,
+    val ultraCpTrap: Boolean = false,
+    /** 진화 계열 묶기용 키. */
+    val familyKey: String? = null,
+    /** 판정 요약. */
+    val verdictType: String? = null,
+    val verdictHeadline: String? = null
 ) {
     val ivTotal: Int get() = atk + def + sta
     val ivPercentText: String get() = String.format(Locale.US, "%.1f%%", ivPercent)
 
-    /** 목록에 붙일 배지(예: "알로라 · ✨ 이로치 · 🖼️ 배경 · 🏆 964점"). */
+    /** 목록에 붙일 배지(예: "알로라 · 🔥 거다이 · ✨ 이로치 · 🖼️ 배경 · 🏆 964점"). */
     val tagLine: String?
         get() = buildString {
             val form = formLabel?.takeIf { it.isNotBlank() && it != PokemonDatabase.FORM_NORMAL && it != PokemonDatabase.FORM_OTHER }
             if (form != null) append(form)
+            if (isPurified) {
+                if (isNotEmpty()) append(" · ")
+                append("💫 정화")
+            }
+            if (isGigantamax) {
+                if (isNotEmpty()) append(" · ")
+                append("🔥 거다이")
+            } else if (isDynamax) {
+                if (isNotEmpty()) append(" · ")
+                append("⚡ 다이맥스")
+            }
             if (isShiny) {
                 if (isNotEmpty()) append(" · ")
                 append("✨ 이로치")
@@ -97,6 +122,44 @@ object HistoryRepository {
         entries.add(0, entry)
         persist()
         return entry
+    }
+
+    /**
+     * 같은 포켓몬(종·CP·공/방/체·폼·특수태그 동일)을 여러 번 스캔했을 때
+     * 중복 생성 대신 기존 기록을 갱신한다. (반환: Pair<최종 엔트리, 병합 여부>)
+     */
+    @Synchronized
+    fun addOrMerge(entry: HistoryEntry): Pair<HistoryEntry, Boolean> {
+        val dupIdx = entries.indexOfFirst { existing -> isSameSpecimen(existing, entry) }
+        if (dupIdx >= 0) {
+            val existing = entries[dupIdx]
+            val merged = entry.copy(
+                id = existing.id,
+                showcaseScore = entry.showcaseScore ?: existing.showcaseScore
+            )
+            entries.removeAt(dupIdx)
+            entries.add(0, merged)
+            persist()
+            return merged to true
+        }
+        entries.add(0, entry)
+        persist()
+        return entry to false
+    }
+
+    fun isSameSpecimen(a: HistoryEntry, b: HistoryEntry): Boolean {
+        if (a.speciesId == null || b.speciesId == null) return false
+        return a.speciesId == b.speciesId &&
+            a.cp == b.cp &&
+            a.atk == b.atk &&
+            a.def == b.def &&
+            a.sta == b.sta &&
+            a.formLabel == b.formLabel &&
+            a.isShiny == b.isShiny &&
+            a.hasBackground == b.hasBackground &&
+            a.isPurified == b.isPurified &&
+            a.isDynamax == b.isDynamax &&
+            a.isGigantamax == b.isGigantamax
     }
 
     @Synchronized
@@ -162,7 +225,10 @@ object HistoryRepository {
         isShiny: Boolean = eval.isShiny,
         hasBackground: Boolean = eval.hasBackground,
         formLabel: String? = meta?.formLabel ?: eval.formLabel,
-        showcaseScore: Int? = null
+        showcaseScore: Int? = null,
+        isPurified: Boolean = eval.isPurified,
+        isDynamax: Boolean = eval.isDynamax,
+        isGigantamax: Boolean = eval.isGigantamax
     ): HistoryEntry {
         val great = eval.great
         val ultra = eval.ultra
@@ -199,7 +265,15 @@ object HistoryRepository {
             isShiny = isShiny,
             hasBackground = hasBackground,
             formLabel = formLabel,
-            showcaseScore = showcaseScore
+            showcaseScore = showcaseScore,
+            isPurified = isPurified,
+            isDynamax = isDynamax,
+            isGigantamax = isGigantamax,
+            greatCpTrap = great?.ivRank?.isCpCapTrap ?: false,
+            ultraCpTrap = ultra?.ivRank?.isCpCapTrap ?: false,
+            familyKey = meta?.familyId ?: meta?.baseKo,
+            verdictType = eval.type.name,
+            verdictHeadline = eval.headline
         )
     }
 
@@ -241,6 +315,14 @@ object HistoryRepository {
             o.put("hasBackground", e.hasBackground)
             o.put("formLabel", e.formLabel ?: JSONObject.NULL)
             o.put("showcaseScore", e.showcaseScore ?: JSONObject.NULL)
+            o.put("isPurified", e.isPurified)
+            o.put("isDynamax", e.isDynamax)
+            o.put("isGigantamax", e.isGigantamax)
+            o.put("greatCpTrap", e.greatCpTrap)
+            o.put("ultraCpTrap", e.ultraCpTrap)
+            o.put("familyKey", e.familyKey ?: JSONObject.NULL)
+            o.put("verdictType", e.verdictType ?: JSONObject.NULL)
+            o.put("verdictHeadline", e.verdictHeadline ?: JSONObject.NULL)
             arr.put(o)
         }
         return arr.toString()
@@ -286,7 +368,15 @@ object HistoryRepository {
                         isShiny = o.optBoolean("isShiny", false),
                         hasBackground = o.optBoolean("hasBackground", false),
                         formLabel = o.stringOrNull("formLabel"),
-                        showcaseScore = o.intOrNull("showcaseScore")
+                        showcaseScore = o.intOrNull("showcaseScore"),
+                        isPurified = o.optBoolean("isPurified", false),
+                        isDynamax = o.optBoolean("isDynamax", false),
+                        isGigantamax = o.optBoolean("isGigantamax", false),
+                        greatCpTrap = o.optBoolean("greatCpTrap", false),
+                        ultraCpTrap = o.optBoolean("ultraCpTrap", false),
+                        familyKey = o.stringOrNull("familyKey"),
+                        verdictType = o.stringOrNull("verdictType"),
+                        verdictHeadline = o.stringOrNull("verdictHeadline")
                     )
                 )
             }

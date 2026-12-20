@@ -125,12 +125,42 @@ object VisualFeatureDetector {
         val purpleSky = purpleFraction >= 0.40
         val salmonButton = salmonFraction >= 0.08
         val greenButton = greenFraction >= 0.08
+        // 버튼 영역이 평가 카드에 가려졌을 때는 중상단 포켓몬 양옆의 보라 오라를 보조로 확인한다.
+        var sideAuraFraction = 0.0
+        if (purpleSky && !salmonButton && !greenButton) {
+            var auraHits = 0
+            var auraSamples = 0
+            fun scanAura(x0f: Double, x1f: Double) {
+                val ax0 = (width * x0f).toInt().coerceIn(0, width - 1)
+                val ax1 = ceilInt(width * x1f).coerceIn(ax0 + 1, width)
+                val ay0 = (height * 0.20).toInt().coerceIn(0, height - 1)
+                val ay1 = ceilInt(height * 0.34).coerceIn(ay0 + 1, height)
+                for (j in 0 until 12) {
+                    val y = ay0 + ((ay1 - ay0) * (j * 2 + 1)) / 24
+                    for (i in 0 until 12) {
+                        val x = ax0 + ((ax1 - ax0) * (i * 2 + 1)) / 24
+                        val p = pixels[y * width + x]
+                        val r = (p shr 16) and 0xFF
+                        val g = (p shr 8) and 0xFF
+                        val b = p and 0xFF
+                        auraSamples++
+                        if (isPurpleShadowSky(r, g, b) || (b > r + 10 && b > g + 35 && r in 50..160 && g < 85 && b >= 110)) {
+                            auraHits++
+                        }
+                    }
+                }
+            }
+            scanAura(0.15, 0.32)
+            scanAura(0.68, 0.85)
+            sideAuraFraction = if (auraSamples > 0) auraHits.toDouble() / auraSamples else 0.0
+        }
         // 초록 '강화' 버튼이 뚜렷하면 보라 하늘이 있어도 그림자가 아니다.
-        val visualShadow = purpleSky && (salmonButton || !greenButton)
+        val visualShadow = purpleSky && (salmonButton || !greenButton || sideAuraFraction >= 0.30)
         val detected = ocrShadow || visualShadow
         val confidence = when {
             ocrShadow -> 1.0
             visualShadow && salmonButton -> 0.95
+            visualShadow && sideAuraFraction >= 0.30 -> 0.85
             visualShadow -> 0.75
             else -> 0.0
         }
@@ -323,10 +353,10 @@ object VisualFeatureDetector {
         scanSky(0.85, 0.95)
 
         // 2) 스프라이트 영역(CP 호 안쪽)의 전경 픽셀만 비교.
-        val x0 = (width * 0.38).toInt().coerceIn(0, width - 1)
-        val x1 = ceilInt(width * 0.62).coerceIn(x0 + 1, width)
-        val y0 = (height * 0.17).toInt().coerceIn(0, height - 1)
-        val y1 = ceilInt(height * 0.33).coerceIn(y0 + 1, height)
+        val x0 = (width * 0.34).toInt().coerceIn(0, width - 1)
+        val x1 = ceilInt(width * 0.66).coerceIn(x0 + 1, width)
+        val y0 = (height * 0.16).toInt().coerceIn(0, height - 1)
+        val y1 = ceilInt(height * 0.35).coerceIn(y0 + 1, height)
         var foreground = 0
         var shinyCloser = 0
         var shinyNear = 0
@@ -376,10 +406,10 @@ object VisualFeatureDetector {
     }
 
     private val backgroundKeywords = listOf(
-        "스페셜배경", "특별배경", "specialbackground", "special background"
+        "스페셜배경", "특별배경", "로케이션", "specialbackground", "special background", "locationcard", "location card"
     )
 
-    /** OCR 텍스트에 특별배경 문구가 있는지(픽셀 추정 없음). */
+    /** OCR 텍스트에 특별배경/로케이션 배경 문구가 있는지. */
     fun specialBackgroundKeywordIn(text: String?): Boolean {
         if (text.isNullOrBlank()) return false
         val lower = text.lowercase()
@@ -387,22 +417,137 @@ object VisualFeatureDetector {
         return backgroundKeywords.any { lower.contains(it) || compact.contains(it.filterNot { c -> c.isWhitespace() }) }
     }
 
+    /** OCR에 '정화된' / '은혜갚기' 등 정화 완료 포켓몬 단서가 있는지. */
+    fun purifiedKeywordIn(text: String?): Boolean {
+        if (text.isNullOrBlank()) return false
+        val compact = text.lowercase().filterNot { it.isWhitespace() }
+        return compact.contains("정화된") ||
+            compact.contains("정화됨") ||
+            compact.contains("정화되") ||
+            compact.contains("은혜갚기") ||
+            compact.contains("돌아온은혜") ||
+            compact.contains("purified")
+    }
+
     /** OCR에 '정화' 버튼 글자가 보이는지. '정화된'(정화 후 일반 포켓몬)은 제외한다. */
     fun purifyKeywordIn(text: String?): Boolean {
         if (text.isNullOrBlank()) return false
-        val withoutPurified = text.replace("정화된", " ").replace("정화 되", " ")
+        val withoutPurified = text
+            .replace("정화된", " ")
+            .replace("정화됨", " ")
+            .replace("정화 되", " ")
+            .replace("정화되", " ")
         if (withoutPurified.contains("정화")) return true
         val lower = withoutPurified.lowercase()
         return lower.contains("purify")
     }
 
-    /** OCR에 그림자 단서('정화' 버튼, '그림자', 'Shadow')가 있는지. */
+    /** OCR에 그림자 단서('정화' 버튼, '그림자', 'Shadow', '화풀이', 'Frustration')가 있는지. */
     fun shadowKeywordIn(text: String?): Boolean {
         if (text.isNullOrBlank()) return false
         if (purifyKeywordIn(text)) return true
-        if (text.replace("정화된", " ").contains("그림자")) return true
+        val cleaned = text.replace("정화된", " ").replace("정화됨", " ")
+        if (cleaned.contains("그림자") || cleaned.contains("화풀이")) return true
+        val lower = cleaned.lowercase()
+        return lower.contains("shadow") || lower.contains("frustration")
+    }
+
+    // ------------------------------------------------------------ purified / max forms
+
+    data class PurifiedResult(
+        val detected: Boolean,
+        val confidence: Double,
+        val fromOcr: Boolean = false
+    )
+
+    /** 정화 여부 판정: OCR('정화된'/'은혜갚기'/'Purified') 우선. */
+    fun detectPurified(
+        ocrPurified: Boolean,
+        isShadow: Boolean
+    ): PurifiedResult = when {
+        ocrPurified && !isShadow -> PurifiedResult(true, 1.0, fromOcr = true)
+        else -> PurifiedResult(false, 0.0, fromOcr = false)
+    }
+
+    private val gigantamaxKeywords = listOf("거다이맥스", "gigantamax", "g-max", "gmax")
+    private val dynamaxKeywords = listOf(
+        "다이맥스", "dynamax", "d-max", "dmax",
+        "맥스기술", "맥스 기술", "맥스배틀", "맥스파티클", "max move", "maxmove"
+    )
+
+    /** OCR에 거다이맥스 문구가 있는지. */
+    fun gigantamaxKeywordIn(text: String?): Boolean {
+        if (text.isNullOrBlank()) return false
         val lower = text.lowercase()
-        return lower.contains("shadow")
+        val compact = lower.filterNot { it.isWhitespace() }
+        return gigantamaxKeywords.any { lower.contains(it) || compact.contains(it.filterNot { c -> c.isWhitespace() }) }
+    }
+
+    /** OCR에 다이맥스 문구가 있는지. */
+    fun dynamaxKeywordIn(text: String?): Boolean {
+        if (text.isNullOrBlank()) return false
+        val lower = text.lowercase()
+        val compact = lower.filterNot { it.isWhitespace() }
+        return dynamaxKeywords.any { lower.contains(it) || compact.contains(it.filterNot { c -> c.isWhitespace() }) }
+    }
+
+    data class MaxFormResult(
+        val isDynamax: Boolean,
+        val isGigantamax: Boolean,
+        val fromVisual: Boolean,
+        val magentaSkyFraction: Double
+    )
+
+    /** 다이맥스/거다이맥스 판정: OCR 우선 + 상단 짙은 마젠타 맥스 배경 감지. */
+    fun detectMaxForm(
+        pixels: IntArray,
+        width: Int,
+        height: Int,
+        ocrDynamax: Boolean,
+        ocrGigantamax: Boolean
+    ): MaxFormResult {
+        if (ocrGigantamax) {
+            return MaxFormResult(isDynamax = true, isGigantamax = true, fromVisual = false, magentaSkyFraction = 0.0)
+        }
+        if (ocrDynamax) {
+            return MaxFormResult(isDynamax = true, isGigantamax = false, fromVisual = false, magentaSkyFraction = 0.0)
+        }
+        if (width < 24 || height < 24 || pixels.size < width * height) {
+            return MaxFormResult(false, false, false, 0.0)
+        }
+        val y0 = (height * 0.04).toInt().coerceIn(0, height - 1)
+        val y1 = ceilInt(height * 0.18).coerceIn(y0 + 1, height)
+        var hits = 0
+        var total = 0
+        fun scanBand(x0f: Double, x1f: Double) {
+            val x0 = (width * x0f).toInt().coerceIn(0, width - 1)
+            val x1 = ceilInt(width * x1f).coerceIn(x0 + 1, width)
+            for (j in 0 until 14) {
+                val y = y0 + ((y1 - y0) * (j * 2 + 1)) / 28
+                for (i in 0 until 24) {
+                    val x = x0 + ((x1 - x0) * (i * 2 + 1)) / 48
+                    val p = pixels[y * width + x]
+                    val r = (p shr 16) and 0xFF
+                    val g = (p shr 8) and 0xFF
+                    val b = p and 0xFF
+                    total++
+                    // 다이맥스/거다이맥스 상단의 짙은 마젠타/자홍빛 배경 특징
+                    if (r >= 135 && b >= 115 && g <= 95 && r - g >= 55 && b - g >= 40) {
+                        hits++
+                    }
+                }
+            }
+        }
+        scanBand(0.02, 0.25)
+        scanBand(0.75, 0.98)
+        val fraction = if (total > 0) hits.toDouble() / total else 0.0
+        val visualMax = fraction >= 0.35
+        return MaxFormResult(
+            isDynamax = visualMax,
+            isGigantamax = false,
+            fromVisual = visualMax,
+            magentaSkyFraction = fraction
+        )
     }
 
     private val regionKeywords = linkedMapOf(

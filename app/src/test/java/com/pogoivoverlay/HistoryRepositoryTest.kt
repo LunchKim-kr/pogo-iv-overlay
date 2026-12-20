@@ -140,4 +140,29 @@ class HistoryRepositoryTest {
         assertEquals(964, entry.showcaseScore)
         assertNull(entry.tagLine!!.let { if (it.contains("배경")) it else null })
     }
+
+    @Test
+    fun addOrMergeDeduplicatesIdenticalSpecimenAndPersistsNewFlags() {
+        val tmp = File.createTempFile("history_merge_test", ".json")
+        try {
+            HistoryRepository.replaceAllForTest(emptyList(), tmp)
+            val a = sampleEntry(1L, "망나뇽", 93.3).copy(isDynamax = true, familyKey = "FAMILY_DRATINI")
+            val (saved1, merged1) = HistoryRepository.addOrMerge(a)
+            assertTrue(!merged1)
+            assertEquals(1, HistoryRepository.all().size)
+
+            val b = sampleEntry(2L, "망나뇽", 93.3).copy(isDynamax = true, familyKey = "FAMILY_DRATINI", showcaseScore = 950)
+            val (saved2, merged2) = HistoryRepository.addOrMerge(b)
+            assertTrue(merged2)
+            assertEquals(saved1.id, saved2.id)
+            assertEquals(1, HistoryRepository.all().size)
+            assertEquals(950, HistoryRepository.all().first().showcaseScore)
+
+            val roundTrip = HistoryRepository.parseJson(HistoryRepository.toJson(HistoryRepository.all()))
+            assertTrue(roundTrip.first().isDynamax)
+            assertEquals("FAMILY_DRATINI", roundTrip.first().familyKey)
+        } finally {
+            tmp.delete()
+        }
+    }
 }

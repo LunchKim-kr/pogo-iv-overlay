@@ -46,7 +46,15 @@ object IvRankCalculator {
         val percentOfBest: Double,
         val level: Double,
         val cp: Int,
-        val totalCount: Int = MAX_RANK
+        val totalCount: Int = MAX_RANK,
+        /** 다음 반레벨(+0.5Lv) 강화 시 CP (최대 레벨이면 null). */
+        val nextLevelCp: Int? = null,
+        /** 리그 CP 상한선 대비 남는 CP 여백 (cpCap - cp). */
+        val cpGap: Int = 0,
+        /** 한 단계 아래에서 멈춰 실제 효율이 크게 떨어지는 CP 상한 함정 여부. */
+        val isCpCapTrap: Boolean = false,
+        /** Lv 50 100% 최대 CP가 리그 상한선 이하/근처인 XL 종 여부. */
+        val isXlSpecies: Boolean = false
     )
 
     private data class SpeciesLeagueKey(val speciesId: String, val cpCap: Int)
@@ -151,12 +159,26 @@ object IvRankCalculator {
         val rank = (lo + 1).coerceIn(1, MAX_RANK)
         val best = sorted[0]
         val pct = if (best > 0.0) spread.product / best * 100.0 else 0.0
+        val maxIdx = levelIndex(maxLevel)
+        val nextLevelCp = if (spread.levelIdx < maxIdx) {
+            cp(meta.baseAtk, meta.baseDef, meta.baseSta, a, d, s, levelForIndex(spread.levelIdx + 1))
+        } else {
+            null
+        }
+        val cpGap = if (nextLevelCp != null) (cpCap - spread.cp).coerceAtLeast(0) else 0
+        val isXlSpecies = cp(meta.baseAtk, meta.baseDef, meta.baseSta, 15, 15, 15, maxLevel) <= cpCap + 30
+        val trapThreshold = if (cpCap <= 1500) 25 else 35
+        val isCpCapTrap = nextLevelCp != null && nextLevelCp > cpCap && cpGap >= trapThreshold && pct < 97.5
         return IvRankResult(
             rank = rank,
             percentOfBest = pct,
             level = levelForIndex(spread.levelIdx),
             cp = spread.cp,
-            totalCount = MAX_RANK
+            totalCount = MAX_RANK,
+            nextLevelCp = nextLevelCp,
+            cpGap = cpGap,
+            isCpCapTrap = isCpCapTrap,
+            isXlSpecies = isXlSpecies
         )
     }
 

@@ -44,10 +44,16 @@ class IvAnalyzer : AutoCloseable {
         /** 🖼️ 특별배경(OCR 문구 '스페셜 배경'이 있을 때만). 픽셀 추정 없음. */
         val hasBackground: Boolean = false,
         val backgroundConfidence: Double = 0.0,
-        /** 👤 그림자(짙은 보라 하늘 + 분홍 정화 버튼 또는 OCR '정화'/'그림자'). */
+        /** 👤 그림자(짙은 보라 하늘 + 분홍 정화 버튼 또는 OCR '정화'/'그림자'/'화풀이'). */
         val isShadow: Boolean = false,
         val shadowFromOcr: Boolean = false,
         val shadowConfidence: Double = 0.0,
+        /** 💫 정화됨(OCR '정화된'/'은혜갚기'/'Purified'). */
+        val isPurified: Boolean = false,
+        /** ⚡ 다이맥스 / 🔥 거다이맥스. */
+        val isDynamax: Boolean = false,
+        val isGigantamax: Boolean = false,
+        val maxFromVisual: Boolean = false,
         /** 화면에서 읽은 한국어 타입 id(예: ["grass", "poison"]). */
         val typeIds: List<String> = emptyList(),
         /** 화면에서 읽은 개체 키(m) / 몸무게(kg) / 사이즈 배지(XXL·XL·XS·XXS). */
@@ -96,10 +102,31 @@ class IvAnalyzer : AutoCloseable {
         val typeIds = parseTypes(allLines, bitmap.height)
         val shinyFromOcr = VisualFeatureDetector.shinyKeywordIn(allText)
         val backgroundFromOcr = VisualFeatureDetector.specialBackgroundKeywordIn(allText)
+        val purifiedFromOcr = VisualFeatureDetector.purifiedKeywordIn(allText)
         val shadowFromOcr = VisualFeatureDetector.shadowKeywordIn(allText)
-        val shadowVisual = detectShadowVisual(bitmap, shadowFromOcr)
-            ?: VisualFeatureDetector.ShadowResult(shadowFromOcr, if (shadowFromOcr) 1.0 else 0.0, 0.0, 0.0, 0.0, shadowFromOcr)
-        val isShadow = shadowFromOcr || shadowVisual.detected
+        val dynamaxFromOcr = VisualFeatureDetector.dynamaxKeywordIn(allText)
+        val gigantamaxFromOcr = VisualFeatureDetector.gigantamaxKeywordIn(allText)
+
+        // 시각 판정용 480px 축소 픽셀 버퍼를 한 번만 만들어 재사용한다(속도·메모리 절약).
+        val smallFrame = extractSmallFrame(bitmap, 480)
+        val shadowVisual = if (smallFrame != null) {
+            VisualFeatureDetector.detectShadow(smallFrame.pixels, smallFrame.width, smallFrame.height, shadowFromOcr)
+        } else {
+            VisualFeatureDetector.ShadowResult(shadowFromOcr, if (shadowFromOcr) 1.0 else 0.0, 0.0, 0.0, 0.0, shadowFromOcr)
+        }
+        // 정화된 포켓몬은 그림자로 오인하지 않도록 보호 (명시적 '정화' 버튼/화풀이 OCR이 없을 때)
+        val isShadow = (shadowFromOcr || shadowVisual.detected) && !(purifiedFromOcr && !shadowFromOcr)
+        val purifiedResult = VisualFeatureDetector.detectPurified(purifiedFromOcr, isShadow)
+        val isPurified = purifiedResult.detected
+
+        val maxResult = if (smallFrame != null) {
+            VisualFeatureDetector.detectMaxForm(smallFrame.pixels, smallFrame.width, smallFrame.height, dynamaxFromOcr, gigantamaxFromOcr)
+        } else {
+            VisualFeatureDetector.MaxFormResult(dynamaxFromOcr || gigantamaxFromOcr, gigantamaxFromOcr, false, 0.0)
+        }
+        val isDynamax = maxResult.isDynamax
+        val isGigantamax = maxResult.isGigantamax
+
         val lineNames = allLines.map { it.text }
         val meta = PokemonDatabase.findByNameLines(lineNames, formHint, typeIds, isShadow)
             ?: PokemonDatabase.findByName(allText)?.let { m ->
@@ -108,9 +135,13 @@ class IvAnalyzer : AutoCloseable {
                 if (isShadow) picked = PokemonDatabase.shadowFormOf(picked) ?: picked
                 picked
             }
-        // 이로치: OCR 문구가 우선이고, 없으면 대표색 차이가 큰 종에 한해 색으로 보수적으로 추정한다.
-        // 특별배경은 예전처럼 OCR 문구가 있을 때만 true.
-        val shinyColor = detectShinyColor(bitmap, meta, isShadow)
+        // 이로치: OCR 문구 우선, 없으면 설정 ON 시 대표색 차이가 큰 종에 한해 색 추정
+        val colorEnabled = EvaluatorSettings.current().enableColorShinyDetection
+        val shinyColor = if (colorEnabled && smallFrame != null && !isShadow && meta != null && meta.shinyDistinct) {
+            VisualFeatureDetector.detectShinyByColor(smallFrame.pixels, smallFrame.width, smallFrame.height, meta, isShadow)
+        } else {
+            VisualFeatureDetector.ShinyColorResult.NONE
+        }
         val isShiny = shinyFromOcr || shinyColor.detected
         val shinyFromColor = !shinyFromOcr && shinyColor.detected
         val hasBackground = backgroundFromOcr
@@ -121,14 +152,16 @@ class IvAnalyzer : AutoCloseable {
             ShowcaseCalculator.calculate(heightM, weightKg, sizeTag, bars.atk, bars.def, bars.sta, it)
         }
         val note = buildString {
-            append(if (isShiny) "✨ 이로치 문구" else "이로치 문구 없음")
-            if (shinyFromColor) append(" · ✨ 색상 추정(").append((shinyColor.shinyCloserFraction * 100).toInt()).append("%)")
-            append(" · ")
-            append(if (hasBackground) "🖼️ 특별배경 문구" else "특별배경 문구 없음")
-            append(" · ")
-            append(shadowVisual.label)
-            if (typeIds.isNotEmpty()) append(" · 타입 ").append(typeIds.joinToString("/"))
-        }
+            if (shinyFromColor) append("색상 이로치 추정(").append((shinyColor.shinyCloserFraction * 100).toInt()).append("%)")
+            if (maxResult.fromVisual) {
+                if (isNotEmpty()) append(" · ")
+                append("맥스 배경 감지")
+            }
+            if (isPurified) {
+                if (isNotEmpty()) append(" · ")
+                append("정화됨 인식")
+            }
+        }.takeIf { it.isNotEmpty() }
         return Analysis(
             fullText = allText,
             pokemonName = meta?.displayName,
@@ -153,6 +186,10 @@ class IvAnalyzer : AutoCloseable {
             isShadow = isShadow,
             shadowFromOcr = shadowFromOcr,
             shadowConfidence = if (shadowFromOcr) 1.0 else shadowVisual.confidence,
+            isPurified = isPurified,
+            isDynamax = isDynamax,
+            isGigantamax = isGigantamax,
+            maxFromVisual = maxResult.fromVisual,
             typeIds = typeIds,
             heightM = heightM,
             weightKg = weightKg,
@@ -312,15 +349,14 @@ class IvAnalyzer : AutoCloseable {
 
     // ---------------------------------------------------------------- Bars
 
-    /**
-     * 그림자 판정용 픽셀 분석. 화면 폭 480px로 줄여서 본다(속도·메모리).
-     * 실패하면 null을 돌려주고, 호출쪽에서 OCR 결과만으로 판정한다.
-     */
-    private fun detectShadowVisual(bitmap: Bitmap, ocrShadow: Boolean): VisualFeatureDetector.ShadowResult? {
+    private class SmallFrame(val pixels: IntArray, val width: Int, val height: Int)
+
+    /** 그림자/정화/맥스배경/이로치 판정이 공통으로 쓰는 480px 축소 픽셀 버퍼. */
+    private fun extractSmallFrame(bitmap: Bitmap, maxWidth: Int): SmallFrame? {
         val w = bitmap.width
         val h = bitmap.height
         if (w < 40 || h < 40) return null
-        val targetW = minOf(480, w)
+        val targetW = minOf(maxWidth, w)
         var scaled: Bitmap? = null
         return try {
             val work = if (targetW == w) {
@@ -333,47 +369,9 @@ class IvAnalyzer : AutoCloseable {
             val bh = work.height
             val pixels = IntArray(bw * bh)
             work.getPixels(pixels, 0, bw, 0, 0, bw, bh)
-            VisualFeatureDetector.detectShadow(pixels, bw, bh, ocrShadow)
+            SmallFrame(pixels, bw, bh)
         } catch (_: Throwable) {
             null
-        } finally {
-            try {
-                val toRecycle = scaled
-                if (toRecycle != null && toRecycle !== bitmap && !toRecycle.isRecycled) toRecycle.recycle()
-            } catch (_: Throwable) {
-            }
-        }
-    }
-
-    /**
-     * 대표색 비교용 픽셀 분석. 화면 폭 480px로 줄여서 본다(그림자 감지와 같은 축소율).
-     * 실패하면 [VisualFeatureDetector.ShinyColorResult.NONE]을 돌려준다.
-     */
-    private fun detectShinyColor(
-        bitmap: Bitmap,
-        meta: PokemonMeta?,
-        isShadow: Boolean
-    ): VisualFeatureDetector.ShinyColorResult {
-        if (isShadow || meta == null || !meta.shinyDistinct) return VisualFeatureDetector.ShinyColorResult.NONE
-        val w = bitmap.width
-        val h = bitmap.height
-        if (w < 40 || h < 40) return VisualFeatureDetector.ShinyColorResult.NONE
-        val targetW = minOf(480, w)
-        var scaled: Bitmap? = null
-        return try {
-            val work = if (targetW == w) {
-                bitmap
-            } else {
-                val targetH = maxOf(1, Math.round(h * (targetW.toFloat() / w)))
-                Bitmap.createScaledBitmap(bitmap, targetW, targetH, true).also { scaled = it }
-            }
-            val bw = work.width
-            val bh = work.height
-            val pixels = IntArray(bw * bh)
-            work.getPixels(pixels, 0, bw, 0, 0, bw, bh)
-            VisualFeatureDetector.detectShinyByColor(pixels, bw, bh, meta, isShadow)
-        } catch (_: Throwable) {
-            VisualFeatureDetector.ShinyColorResult.NONE
         } finally {
             try {
                 val toRecycle = scaled

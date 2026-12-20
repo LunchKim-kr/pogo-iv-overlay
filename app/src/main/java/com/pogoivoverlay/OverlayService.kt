@@ -6,6 +6,8 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
@@ -51,10 +53,11 @@ import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Foreground service that mirrors the screen with MediaProjection and shows:
- *  - a draggable floating "IV" button (tap = analyze, long-press = turn overlay off)
- *  - a floating result card with IV bars, verdict, per-league IV/meta ranks,
- *    evolution candidates, name picker, history button and -/+ correction buttons.
+ * 포그라운드 오버레이 서비스 (v3.0.0):
+ * - 드래그 가능한 IV 버튼 (캡처 직후 즉시 복구 + 분석 중 "…" 표시, 위치 기억)
+ * - 드래그 가능한 결과 카드 (루트 뷰 이동 버그 수정 + 위치 기억 + 미니/확장 토글)
+ * - 정밀 판정, 경고 박스(정화 금지/CP 함정/레거시 진화 보류), 육성 비용, 닉네임 1탭 복사
+ * - 특수개체 1탭 칩(이로치/배경/다이맥스/거다이/정화) 및 중복 자동 병합 기록 저장
  */
 class OverlayService : Service() {
 
@@ -87,7 +90,7 @@ class OverlayService : Service() {
     private var captureTimeout: Runnable? = null
     private var destroyed = false
 
-    // Current result card state
+    // 현재 결과 카드 상태
     private var curMeta: PokemonMeta? = null
     private var curCp: Int? = null
     private var curAtk = 0
@@ -97,14 +100,20 @@ class OverlayService : Service() {
     private var curOcrOk = true
     private var curHistoryId: Long? = null
     private var curHistoryCreatedAt: Long = 0L
+    private var curMergedIntoExisting = false
+    private var curLastEval: Evaluation? = null
+    private var curMiniMode = false
 
-    // ✨ 이로치 · 🖼️ 특별배경 · 지역폼 · 🏆 쇼케이스
+    // 특수 태그 / 폼 / 쇼케이스 상태
     private var curIsShiny = false
     private var curShinyAuto = false
     private var curShinyFromColor = false
     private var curHasBackground = false
     private var curBackgroundAuto = false
     private var curShadowAuto = false
+    private var curIsPurified = false
+    private var curIsDynamax = false
+    private var curIsGigantamax = false
     private var curHeightM: Double? = null
     private var curWeightKg: Double? = null
     private var curSizeTag: String? = null
@@ -113,7 +122,7 @@ class OverlayService : Service() {
         super.onCreate()
         PokemonDatabase.ensureLoaded(this)
         HistoryRepository.init(this)
-        EvaluatorSettings.load(this)
+        curMiniMode = EvaluatorSettings.load(this).miniCardMode
         windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
         val thread = HandlerThread("pogo-iv-capture")
         thread.start()
@@ -121,11 +130,10 @@ class OverlayService : Service() {
         captureHandler = Handler(thread.looper)
         analyzer = try {
             IvAnalyzer()
-        } catch (t: Throwable) {
+        } catch (_: Throwable) {
             null
         }
         createNotificationChannel()
-        // Daily automatic ranking check (runs on a background thread, skipped if <24h).
         try {
             RankingUpdater.updateIfDue(this, force = false)
         } catch (_: Throwable) {
@@ -141,6 +149,11 @@ class OverlayService : Service() {
                 return START_NOT_STICKY
             }
 
+            ACTION_RESET_POSITIONS -> {
+                resetOverlayPositions()
+                return START_NOT_STICKY
+            }
+
             ACTION_START -> {
                 val resultCode = intent.getIntExtra(EXTRA_RESULT_CODE, Activity.RESULT_CANCELED)
                 val data = IntentCompat.getParcelableExtra(intent, EXTRA_RESULT_DATA, Intent::class.java)
@@ -148,8 +161,6 @@ class OverlayService : Service() {
                     stopSelf()
                     return START_NOT_STICKY
                 }
-                // Android 14+: must enter the mediaProjection foreground state BEFORE
-                // calling MediaProjectionManager.getMediaProjection().
                 if (!startAsForeground()) {
                     stopSelf()
                     return START_NOT_STICKY
@@ -175,10 +186,11 @@ class OverlayService : Service() {
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
-        // Re-create the VirtualDisplay with the new screen orientation/size.
         val projection = mediaProjection ?: return
         if (isRunning) {
             createVirtualDisplay(projection)
+            clampViewIntoScreen(fabBinding?.root, fabParams)
+            clampViewIntoScreen(cardBinding?.root, cardParams)
         }
     }
 
@@ -186,6 +198,57 @@ class OverlayService : Service() {
         destroyed = true
         cleanup()
         super.onDestroy()
+    }
+
+    // ------------------------------------------------------------ position prefs
+
+    private fun uiPrefs() = getSharedPreferences(UI_PREFS_NAME, Context.MODE_PRIVATE)
+
+    private fun saveFabPosition(x: Int, y: Int) {
+        uiPrefs().edit().putInt(KEY_FAB_X, x).putInt(KEY_FAB_Y, y).apply()
+    }
+
+    private fun saveCardPosition(x: Int, y: Int) {
+        uiPrefs().edit().putInt(KEY_CARD_X, x).putInt(KEY_CARD_Y, y).apply()
+    }
+
+    private fun resetOverlayPositions() {
+        uiPrefs().edit().clear().apply()
+        val size = screenSize()
+        fabBinding?.let { b ->
+            fabParams?.let { p ->
+                p.x = (size.x - dp(72)).coerceAtLeast(0)
+                p.y = (size.y * 0.58f).toInt()
+                try {
+                    windowManager.updateViewLayout(b.root, p)
+                } catch (_: Throwable) {
+                }
+            }
+        }
+        cardBinding?.let { b ->
+            cardParams?.let { p ->
+                p.x = ((size.x - p.width) / 2).coerceAtLeast(0)
+                p.y = (size.y * 0.10f).toInt()
+                try {
+                    windowManager.updateViewLayout(b.root, p)
+                } catch (_: Throwable) {
+                }
+            }
+        }
+        toast(getString(R.string.toast_positions_reset))
+    }
+
+    private fun clampViewIntoScreen(view: View?, params: WindowManager.LayoutParams?) {
+        if (view == null || params == null) return
+        val size = screenSize()
+        val vw = if (view.width > 0) view.width else dp(60)
+        val vh = if (view.height > 0) view.height else dp(60)
+        params.x = params.x.coerceIn(0, (size.x - vw).coerceAtLeast(0))
+        params.y = params.y.coerceIn(0, (size.y - vh).coerceAtLeast(0))
+        try {
+            windowManager.updateViewLayout(view, params)
+        } catch (_: Throwable) {
+        }
     }
 
     // ------------------------------------------------------------ foreground
@@ -236,7 +299,7 @@ class OverlayService : Service() {
                 startForeground(NOTIFICATION_ID, notification)
             }
             true
-        } catch (t: Throwable) {
+        } catch (_: Throwable) {
             false
         }
     }
@@ -247,7 +310,7 @@ class OverlayService : Service() {
         val manager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
         val projection = try {
             manager.getMediaProjection(resultCode, data)
-        } catch (t: Throwable) {
+        } catch (_: Throwable) {
             null
         } ?: return false
 
@@ -256,16 +319,16 @@ class OverlayService : Service() {
             override fun onStop() {
                 mainHandler.post {
                     if (destroyed) return@post
+                    toast(getString(R.string.toast_projection_stopped))
                     releaseProjection(stopProjection = false)
                     stopSelf()
                 }
             }
         }
         projectionCallback = callback
-        // Android 14+ requires a registered callback before createVirtualDisplay().
         try {
             projection.registerCallback(callback, mainHandler)
-        } catch (t: Throwable) {
+        } catch (_: Throwable) {
             return false
         }
         return createVirtualDisplay(projection)
@@ -297,7 +360,7 @@ class OverlayService : Service() {
                 virtualDisplay = display
                 true
             }
-        } catch (t: Throwable) {
+        } catch (_: Throwable) {
             releaseDisplayOnly()
             false
         }
@@ -359,6 +422,12 @@ class OverlayService : Service() {
         if (fabBinding != null) return
         val binding = ViewOverlayButtonBinding.inflate(LayoutInflater.from(this))
         val size = screenSize()
+        val prefs = uiPrefs()
+        val defaultX = (size.x - dp(72)).coerceAtLeast(0)
+        val defaultY = (size.y * 0.58f).toInt()
+        val savedX = prefs.getInt(KEY_FAB_X, defaultX).coerceIn(0, (size.x - dp(60)).coerceAtLeast(0))
+        val savedY = prefs.getInt(KEY_FAB_Y, defaultY).coerceIn(0, (size.y - dp(60)).coerceAtLeast(0))
+
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -367,28 +436,55 @@ class OverlayService : Service() {
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = (size.x - dp(72)).coerceAtLeast(0)
-            y = (size.y * 0.60f).toInt()
+            x = savedX
+            y = savedY
         }
-        makeDraggable(binding.root, params, onTap = { onFabTapped() }, onLongPress = { stopOverlayWithToast() })
+
+        makeDraggable(
+            touchView = binding.root,
+            targetView = binding.root,
+            params = params,
+            onTap = { onFabTapped() },
+            onLongPress = {
+                if (EvaluatorSettings.current().longPressStopsOverlay) {
+                    stopOverlayWithToast()
+                }
+            },
+            onMoved = { nx, ny -> saveFabPosition(nx, ny) }
+        )
         try {
             windowManager.addView(binding.root, params)
-        } catch (t: Throwable) {
+        } catch (_: Throwable) {
             return
         }
         fabBinding = binding
         fabParams = params
     }
 
+    private fun setFabAnalyzing(analyzing: Boolean) {
+        if (destroyed) return
+        fabBinding?.let { b ->
+            b.root.visibility = View.VISIBLE
+            b.tvFabBadge.text = if (analyzing) "…" else getString(R.string.fab_badge)
+            b.root.alpha = if (analyzing) 0.72f else 1.0f
+        }
+    }
+
     private fun ensureCard(): ViewOverlayCardBinding? {
         cardBinding?.let { return it }
         val binding = try {
             ViewOverlayCardBinding.inflate(LayoutInflater.from(this))
-        } catch (t: Throwable) {
+        } catch (_: Throwable) {
             return null
         }
         val size = screenSize()
         val width = minOf(size.x - dp(24), dp(360)).coerceAtLeast(dp(240))
+        val prefs = uiPrefs()
+        val defaultX = ((size.x - width) / 2).coerceAtLeast(0)
+        val defaultY = (size.y * 0.10f).toInt()
+        val savedX = prefs.getInt(KEY_CARD_X, defaultX).coerceIn(0, (size.x - width).coerceAtLeast(0))
+        val savedY = prefs.getInt(KEY_CARD_Y, defaultY).coerceIn(0, (size.y - dp(80)).coerceAtLeast(0))
+
         val params = WindowManager.LayoutParams(
             width,
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -397,12 +493,13 @@ class OverlayService : Service() {
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = ((size.x - width) / 2).coerceAtLeast(0)
-            y = (size.y * 0.10f).toInt()
+            x = savedX
+            y = savedY
         }
 
         binding.btnClose.setOnClickListener { closeCard() }
-        binding.btnCloseCard.setOnClickListener { closeCard() }
+        binding.btnToggleMini.setOnClickListener { toggleMiniMode() }
+        binding.btnCopyNick.setOnClickListener { copyNickname() }
         binding.btnReanalyze.setOnClickListener { onFabTapped() }
         binding.btnEditName.setOnClickListener { openNamePicker() }
         binding.btnHistory.setOnClickListener { openHistoryInApp() }
@@ -415,15 +512,26 @@ class OverlayService : Service() {
         binding.btnStaPlus.setOnClickListener { adjustStat(2, +1) }
         binding.chipShiny.setOnClickListener { toggleShiny() }
         binding.chipBackground.setOnClickListener { toggleBackground() }
+        binding.chipDynamax.setOnClickListener { toggleDynamax() }
+        binding.chipGigantamax.setOnClickListener { toggleGigantamax() }
+        binding.chipPurified.setOnClickListener { togglePurified() }
         binding.tvShowcase.setOnClickListener { openShowcaseInput() }
-        makeDraggable(binding.dragHandle, params, null)
+
+        // 루트 뷰(binding.root)를 이동 대상으로 지정해야 창이 실제로 드래그된다!
+        makeDraggable(
+            touchView = binding.dragHandle,
+            targetView = binding.root,
+            params = params,
+            onTap = null,
+            onMoved = { nx, ny -> saveCardPosition(nx, ny) }
+        )
 
         return try {
             windowManager.addView(binding.root, params)
             cardBinding = binding
             cardParams = params
             binding
-        } catch (t: Throwable) {
+        } catch (_: Throwable) {
             null
         }
     }
@@ -434,6 +542,56 @@ class OverlayService : Service() {
         cardParams = null
         try {
             windowManager.removeView(binding.root)
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun toggleMiniMode() {
+        curMiniMode = !curMiniMode
+        applyMiniModeUi()
+        clampViewIntoScreen(cardBinding?.root, cardParams)
+    }
+
+    private fun applyMiniModeUi() {
+        val binding = cardBinding ?: return
+        binding.cardMiniContent.visibility = if (curMiniMode) View.VISIBLE else View.GONE
+        binding.cardFullContent.visibility = if (curMiniMode) View.GONE else View.VISIBLE
+        binding.btnToggleMini.text = getString(
+            if (curMiniMode) R.string.btn_card_expand else R.string.btn_card_mini
+        )
+    }
+
+    private fun copyNickname() {
+        val meta = curMeta
+        val eval = curLastEval
+        val baseName = meta?.ko ?: "포켓몬"
+        val isPvp = eval?.type == RecommendationType.PVP
+        val bestPvpRank = if (isPvp) {
+            val g = eval?.great?.ivRank?.rank
+            val u = eval?.ultra?.ivRank?.rank
+            when {
+                g != null && (u == null || g <= u) -> g to "슈"
+                u != null -> u to "하"
+                else -> null to null
+            }
+        } else {
+            null to null
+        }
+        val nick = PowerUpCalculator.buildNickname(
+            baseName = baseName,
+            atk = curAtk,
+            def = curDef,
+            sta = curSta,
+            pvpRank = bestPvpRank.first,
+            pvpLeagueShort = bestPvpRank.second,
+            isShiny = curIsShiny,
+            isShadow = (meta?.shadow == true && !curIsPurified),
+            isGigantamax = curIsGigantamax
+        )
+        try {
+            val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            cm.setPrimaryClip(ClipData.newPlainText("pogo-nick", nick))
+            toast(getString(R.string.toast_nick_copied, nick))
         } catch (_: Throwable) {
         }
     }
@@ -450,7 +608,7 @@ class OverlayService : Service() {
         }
     }
 
-    // ------------------------------------------------------------ ✨🖼️ chips
+    // ------------------------------------------------------------ 특수개체 칩 토글
 
     private fun toggleShiny() {
         curIsShiny = !curIsShiny
@@ -458,11 +616,7 @@ class OverlayService : Service() {
         curShinyFromColor = false
         val eval = updateCardUi()
         updateCurrentHistory(eval)
-        toast(
-            getString(
-                if (curIsShiny) R.string.toast_shiny_on else R.string.toast_shiny_off
-            )
-        )
+        toast(getString(if (curIsShiny) R.string.toast_shiny_on else R.string.toast_shiny_off))
     }
 
     private fun toggleBackground() {
@@ -470,24 +624,54 @@ class OverlayService : Service() {
         curBackgroundAuto = false
         val eval = updateCardUi()
         updateCurrentHistory(eval)
-        toast(
-            getString(
-                if (curHasBackground) R.string.toast_background_on else R.string.toast_background_off
-            )
-        )
+        toast(getString(if (curHasBackground) R.string.toast_background_on else R.string.toast_background_off))
+    }
+
+    private fun toggleDynamax() {
+        curIsDynamax = !curIsDynamax
+        if (!curIsDynamax) curIsGigantamax = false
+        val eval = updateCardUi()
+        updateCurrentHistory(eval)
+        toast(getString(if (curIsDynamax) R.string.toast_dynamax_on else R.string.toast_dynamax_off))
+    }
+
+    private fun toggleGigantamax() {
+        curIsGigantamax = !curIsGigantamax
+        if (curIsGigantamax) curIsDynamax = true
+        val eval = updateCardUi()
+        updateCurrentHistory(eval)
+        toast(getString(if (curIsGigantamax) R.string.toast_gigantamax_on else R.string.toast_gigantamax_off))
+    }
+
+    private fun togglePurified() {
+        curIsPurified = !curIsPurified
+        if (curIsPurified && curMeta?.shadow == true) {
+            // 그림자 폼에서 정화를 켜면 일반(또는 동일 지역폼)으로 전환
+            val normal = PokemonDatabase.formByLabel(curMeta!!, PokemonDatabase.FORM_NORMAL)
+            if (normal != null) curMeta = normal
+        }
+        val eval = updateCardUi()
+        updateCurrentHistory(eval)
+        toast(getString(if (curIsPurified) R.string.toast_purified_on else R.string.toast_purified_off))
     }
 
     private fun stopOverlayWithToast() {
         closePicker()
+        closeShowcaseInput()
         toast(getString(R.string.toast_overlay_stopped))
         stopSelf()
     }
 
+    /**
+     * [touchView]를 드래그하면 [targetView](항상 WindowManager에 등록된 루트 뷰)를 이동한다.
+     */
     private fun makeDraggable(
-        view: View,
+        touchView: View,
+        targetView: View,
         params: WindowManager.LayoutParams,
         onTap: (() -> Unit)?,
-        onLongPress: (() -> Unit)? = null
+        onLongPress: (() -> Unit)? = null,
+        onMoved: ((Int, Int) -> Unit)? = null
     ) {
         val slop = ViewConfiguration.get(this).scaledTouchSlop
         var startX = 0
@@ -497,16 +681,16 @@ class OverlayService : Service() {
         var moved = false
         var longPressFired = false
         val longPressRunnable = Runnable {
-            if (!moved && !longPressFired && onLongPress != null) {
+            if (!moved && !longPressFired && onLongPress != null && EvaluatorSettings.current().longPressStopsOverlay) {
                 longPressFired = true
                 try {
-                    view.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
+                    touchView.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
                 } catch (_: Throwable) {
                 }
                 onLongPress.invoke()
             }
         }
-        view.setOnTouchListener { v, event ->
+        touchView.setOnTouchListener { v, event ->
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     startX = params.x
@@ -515,8 +699,8 @@ class OverlayService : Service() {
                     downY = event.rawY
                     moved = false
                     longPressFired = false
-                    if (onLongPress != null) {
-                        v.postDelayed(longPressRunnable, 550L)
+                    if (onLongPress != null && EvaluatorSettings.current().longPressStopsOverlay) {
+                        v.postDelayed(longPressRunnable, 1000L)
                     }
                     true
                 }
@@ -530,12 +714,12 @@ class OverlayService : Service() {
                     }
                     if (moved) {
                         val screen = screenSize()
-                        val vw = if (v.width > 0) v.width else dp(60)
-                        val vh = if (v.height > 0) v.height else dp(60)
+                        val vw = if (targetView.width > 0) targetView.width else dp(60)
+                        val vh = if (targetView.height > 0) targetView.height else dp(60)
                         params.x = (startX + dx.toInt()).coerceIn(0, (screen.x - vw).coerceAtLeast(0))
                         params.y = (startY + dy.toInt()).coerceIn(0, (screen.y - vh).coerceAtLeast(0))
                         try {
-                            windowManager.updateViewLayout(v, params)
+                            windowManager.updateViewLayout(targetView, params)
                         } catch (_: Throwable) {
                         }
                     }
@@ -544,7 +728,9 @@ class OverlayService : Service() {
 
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     v.removeCallbacks(longPressRunnable)
-                    if (!moved && !longPressFired && event.actionMasked == MotionEvent.ACTION_UP) {
+                    if (moved) {
+                        onMoved?.invoke(params.x, params.y)
+                    } else if (!longPressFired && event.actionMasked == MotionEvent.ACTION_UP) {
                         v.performClick()
                         onTap?.invoke()
                     }
@@ -558,7 +744,7 @@ class OverlayService : Service() {
 
     private fun restoreOverlayVisibility() {
         if (destroyed) return
-        fabBinding?.root?.visibility = View.VISIBLE
+        setFabAnalyzing(false)
         cardBinding?.root?.visibility = View.VISIBLE
     }
 
@@ -596,7 +782,7 @@ class OverlayService : Service() {
         }
         val binding = try {
             ViewNamePickerBinding.inflate(LayoutInflater.from(this))
-        } catch (t: Throwable) {
+        } catch (_: Throwable) {
             return
         }
         val size = screenSize()
@@ -647,7 +833,7 @@ class OverlayService : Service() {
         })
         try {
             windowManager.addView(binding.root, params)
-        } catch (t: Throwable) {
+        } catch (_: Throwable) {
             return
         }
         pickerBinding = binding
@@ -697,7 +883,7 @@ class OverlayService : Service() {
         closePicker()
         val binding = try {
             ViewShowcaseInputBinding.inflate(LayoutInflater.from(this))
-        } catch (t: Throwable) {
+        } catch (_: Throwable) {
             return
         }
         val size = screenSize()
@@ -764,7 +950,7 @@ class OverlayService : Service() {
 
         try {
             windowManager.addView(binding.root, params)
-        } catch (t: Throwable) {
+        } catch (_: Throwable) {
             return
         }
         showcaseBinding = binding
@@ -840,6 +1026,7 @@ class OverlayService : Service() {
         val handler = captureHandler
         if (mediaProjection == null || reader == null || handler == null) {
             pendingCapture.set(false)
+            setFabAnalyzing(false)
             toast(getString(R.string.card_capture_failed))
             return
         }
@@ -848,15 +1035,13 @@ class OverlayService : Service() {
         scheduleCaptureTimeout()
         handler.post capture@{
             if (destroyed) return@capture
-            // Discard stale frames first.
             drainImages(reader)
             mainHandler.post main@{
                 if (destroyed) return@main
-                // Hide overlay views so they do not appear in the captured frame
-                // (hiding them also produces a fresh frame).
+                // 캡처되는 순간에만 잠깐 숨기고, 이미지 확보 직후(분석 전) 즉시 복구한다!
                 fabBinding?.root?.visibility = View.INVISIBLE
                 cardBinding?.root?.visibility = View.GONE
-                handler.postDelayed({ acquireAndAnalyze(reader, 0) }, 140)
+                handler.postDelayed({ acquireAndAnalyze(reader, 0) }, 120)
             }
         }
     }
@@ -880,19 +1065,19 @@ class OverlayService : Service() {
             }
         }
         captureTimeout = timeout
-        mainHandler.postDelayed(timeout, 35000L)
+        mainHandler.postDelayed(timeout, 25000L)
     }
 
     private fun acquireAndAnalyze(reader: ImageReader, attempt: Int) {
         if (destroyed || !pendingCapture.get()) return
         val image: Image? = try {
             reader.acquireLatestImage()
-        } catch (t: Throwable) {
+        } catch (_: Throwable) {
             null
         }
         if (image == null) {
             if (attempt < 25) {
-                captureHandler?.postDelayed({ acquireAndAnalyze(reader, attempt + 1) }, 60L)
+                captureHandler?.postDelayed({ acquireAndAnalyze(reader, attempt + 1) }, 50L)
             } else {
                 finishCaptureWithoutResult()
             }
@@ -903,13 +1088,17 @@ class OverlayService : Service() {
             val bmp = imageToBitmap(image)
             image.close()
             bmp
-        } catch (t: Throwable) {
+        } catch (_: Throwable) {
             try {
                 image.close()
             } catch (_: Throwable) {
             }
             null
         }
+
+        // 핵심 버그 수정: 프레임 1장을 확보한 직후, 느린 OCR이 끝나기 전에 IV 버튼을 즉시 다시 보여 준다!
+        mainHandler.post { setFabAnalyzing(true) }
+
         if (bitmap == null) {
             finishCaptureWithoutResult()
             return
@@ -917,10 +1106,10 @@ class OverlayService : Service() {
 
         val analysis: IvAnalyzer.Analysis? = try {
             analyzer?.analyze(bitmap)
-        } catch (t: Throwable) {
+        } catch (_: Throwable) {
             null
         }
-        if (bitmap.isRecycled.not()) {
+        if (!bitmap.isRecycled) {
             bitmap.recycle()
         }
 
@@ -988,19 +1177,45 @@ class OverlayService : Service() {
         curHasBackground = analysis.hasBackground
         curBackgroundAuto = analysis.hasBackground
         curShadowAuto = analysis.isShadow
+        curIsPurified = analysis.isPurified
+        curIsDynamax = analysis.isDynamax
+        curIsGigantamax = analysis.isGigantamax
         curHeightM = analysis.heightM
         curWeightKg = analysis.weightKg
         curSizeTag = analysis.sizeTag
+        curMiniMode = EvaluatorSettings.current().miniCardMode
+        curMergedIntoExisting = false
         curHistoryId = null
+
         val binding = ensureCard() ?: return
         binding.root.visibility = View.VISIBLE
+        applyMiniModeUi()
+
         val eval = updateCardUi() ?: return
-        // Auto-save every analyzed appraisal and remember its record id.
+        val showcase = showcaseBreakdown()
         val id = nextHistoryId()
         val now = System.currentTimeMillis()
-        curHistoryId = id
-        curHistoryCreatedAt = now
-        HistoryRepository.add(HistoryRepository.buildEntry(id, now, curMeta, curCp, eval))
+        val entry = HistoryRepository.buildEntry(
+            id = id,
+            timestamp = now,
+            meta = curMeta,
+            cp = curCp,
+            eval = eval,
+            isShiny = curIsShiny,
+            hasBackground = curHasBackground,
+            formLabel = curMeta?.formLabel,
+            showcaseScore = if (showcase?.complete == true) showcase.roundedTotal else null,
+            isPurified = curIsPurified,
+            isDynamax = curIsDynamax,
+            isGigantamax = curIsGigantamax
+        )
+        val (saved, merged) = HistoryRepository.addOrMerge(entry)
+        curHistoryId = saved.id
+        curHistoryCreatedAt = saved.timestamp
+        curMergedIntoExisting = merged
+        if (merged) {
+            updateCardNoteOnly()
+        }
     }
 
     private fun nextHistoryId(): Long {
@@ -1031,7 +1246,10 @@ class OverlayService : Service() {
             isShiny = curIsShiny,
             hasBackground = curHasBackground,
             formLabel = curMeta?.formLabel,
-            showcaseScore = if (showcase?.complete == true) showcase.roundedTotal else null
+            showcaseScore = if (showcase?.complete == true) showcase.roundedTotal else null,
+            isPurified = curIsPurified,
+            isDynamax = curIsDynamax,
+            isGigantamax = curIsGigantamax
         )
         if (!HistoryRepository.update(entry)) {
             HistoryRepository.add(entry)
@@ -1045,15 +1263,24 @@ class OverlayService : Service() {
         else String.format(Locale.US, "%.1f", value)
 
     private fun leagueLine(prefix: String, stat: LeagueStat?): String {
-        if (stat == null) return "$prefix · 정보 없음"
+        if (stat == null) return "$prefix · --"
         val r = stat.ivRank
         val ivPart = if (r != null) {
-            "개체값 #${r.rank} (${formatPct(r.percentOfBest)}%) · Lv ${formatLevel(r.level)} CP ${r.cp}"
+            val trap = if (r.isCpCapTrap) " ⚠️함정" else ""
+            "#${r.rank} (${formatPct(r.percentOfBest)}) Lv${formatLevel(r.level)} CP${r.cp}$trap"
         } else {
-            "개체값 #--"
+            "#--"
         }
-        val metaPart = stat.metaRank?.let { "메타 #${it.rank} (${it.tier}티어)" } ?: "메타 순위 정보 없음"
-        return "$prefix · $ivPart · $metaPart (${stat.meta.ko})"
+        val metaPart = stat.metaRank?.let { "메타#${it.rank}(${it.tier})" } ?: "메타 없음"
+        return "$prefix · $ivPart · $metaPart"
+    }
+
+    private fun verdictColorFor(eval: Evaluation): Int = when {
+        eval.type == RecommendationType.PERFECT || eval.isTopPriorityRaid -> 0xFFFFD54F.toInt()
+        eval.type == RecommendationType.PVP -> 0xFF81D4FA.toInt()
+        eval.type == RecommendationType.RAID_MASTER -> 0xFFA5D6A7.toInt()
+        eval.type == RecommendationType.SHINY_BACKGROUND -> 0xFFCE93D8.toInt()
+        else -> 0xFFFFAB91.toInt()
     }
 
     private fun updateCardUi(): Evaluation? {
@@ -1065,12 +1292,34 @@ class OverlayService : Service() {
             staIn = curSta,
             config = EvaluatorSettings.current(),
             isShiny = curIsShiny,
-            hasBackground = curHasBackground
+            hasBackground = curHasBackground,
+            isPurified = curIsPurified,
+            isDynamax = curIsDynamax,
+            isGigantamax = curIsGigantamax
         )
+        curLastEval = eval
 
         binding.tvName.text = curMeta?.displayName ?: getString(R.string.card_name_unknown)
         binding.tvCp.text = curCp?.let { "CP $it" } ?: getString(R.string.card_cp_unknown)
-        binding.tvIv.text = "개체값 ${eval.ivTotal}/45 · ${eval.ivPercentText}"
+        binding.tvIv.text = "${eval.ivTotal}/45 · ${eval.ivPercentText}"
+
+        val vColor = verdictColorFor(eval)
+        binding.tvVerdict.text = eval.headline
+        binding.tvVerdict.setTextColor(vColor)
+        binding.tvReason.text = eval.reason
+
+        // 미니 모드 업데이트
+        binding.tvMiniVerdict.text = eval.headline
+        binding.tvMiniVerdict.setTextColor(vColor)
+        val firstAlert = eval.alertLines.firstOrNull()?.lineSequence()?.firstOrNull()
+        val miniMeta = buildString {
+            append("${curAtk}/${curDef}/${curSta}")
+            eval.great?.ivRank?.let { append(" · 슈#${it.rank}") }
+            eval.ultra?.ivRank?.let { append(" · 하#${it.rank}") }
+            if (!firstAlert.isNullOrBlank()) append("\n").append(firstAlert)
+        }
+        binding.tvMiniDetail.text = miniMeta
+
         refreshFlagChips()
         refreshFormChips()
         binding.tvShowcase.text = buildShowcaseText()
@@ -1085,100 +1334,129 @@ class OverlayService : Service() {
         binding.pbDef.progressTintList = barTint(curDef)
         binding.pbSta.progressTintList = barTint(curSta)
 
-        binding.tvVerdict.text = eval.headline
-        binding.tvReason.text = eval.reason
-        binding.tvTierInfo.text = eval.tierLine ?: ""
-        binding.tvTierInfo.visibility = if (eval.tierLine != null) View.VISIBLE else View.GONE
+        // 경고/안내 박스 (정화 금지, CP 함정, 레거시/진화 보류)
+        val alerts = eval.alertLines
+        if (alerts.isNotEmpty()) {
+            binding.tvAlerts.text = alerts.joinToString("\n")
+            binding.tvAlerts.visibility = View.VISIBLE
+        } else {
+            binding.tvAlerts.visibility = View.GONE
+        }
 
+        // 리그 정보 + 육성 비용 + 진화 후보
         if (eval.great != null || eval.ultra != null || eval.master != null) {
             binding.leagueBox.visibility = View.VISIBLE
-            binding.tvGreat.text = leagueLine("슈퍼리그", eval.great)
-            binding.tvUltra.text = leagueLine("하이퍼리그", eval.ultra)
+            binding.tvGreat.text = leagueLine("슈퍼", eval.great)
+            binding.tvUltra.text = leagueLine("하이퍼", eval.ultra)
             binding.tvMaster.text = eval.master?.let { m ->
-                val metaPart = m.metaRank?.let { "메타 #${it.rank} (${it.tier}티어)" } ?: "메타 순위 정보 없음"
-                "마스터/레이드 · IV ${formatPct(eval.ivPercent)} · $metaPart · 레이드 ${m.meta.raidTier}티어 (${m.meta.ko})"
-            } ?: "마스터/레이드 · 정보 없음"
-            // Evolution / alternate-form candidates summary.
+                val metaPart = m.metaRank?.let { "메타#${it.rank}(${it.tier})" } ?: "메타 없음"
+                "마스터/레이드 · $metaPart · 레이드 ${m.meta.raidTier}티어"
+            } ?: "마스터/레이드 · --"
+
+            val costLine = buildPowerUpCostLine(eval)
+            if (costLine != null) {
+                binding.tvPowerUpCost.text = costLine
+                binding.tvPowerUpCost.visibility = View.VISIBLE
+            } else {
+                binding.tvPowerUpCost.visibility = View.GONE
+            }
+
             val scannedId = curMeta?.speciesId
             val others = eval.candidates.filter { it.meta.speciesId != scannedId && !it.meta.shadow }
             if (others.isNotEmpty()) {
-                val shown = others.take(5)
+                val shown = others.take(4)
                 val parts = shown.map { c ->
                     val bits = ArrayList<String>(3)
-                    c.great.ivRank?.let { bits.add("슈퍼 #${it.rank}(${formatPct(it.percentOfBest)}%)") }
-                    c.ultra.ivRank?.let { bits.add("하이퍼 #${it.rank}(${formatPct(it.percentOfBest)}%)") }
-                    c.master.metaRank?.let { bits.add("마스터 #${it.rank}(${it.tier})") }
-                    val metaBits = ArrayList<String>(2)
-                    c.great.metaRank?.let { metaBits.add("슈퍼 ${it.tier}") }
-                    c.ultra.metaRank?.let { metaBits.add("하이퍼 ${it.tier}") }
-                    val metaStr = if (metaBits.isNotEmpty()) " [${metaBits.joinToString("/")}]" else ""
-                    "${c.meta.ko}: ${bits.joinToString(" ").ifEmpty { "순위 정보 없음" }}$metaStr"
+                    c.great.ivRank?.let { bits.add("슈#${it.rank}") }
+                    c.ultra.ivRank?.let { bits.add("하#${it.rank}") }
+                    c.master.metaRank?.let { bits.add("마#${it.rank}(${it.tier})") }
+                    "${c.meta.ko}: ${bits.joinToString(" ").ifEmpty { "-" }}"
                 }.joinToString(" | ")
-                val more = if (others.size > shown.size) " 외 ${others.size - shown.size}종" else ""
-                binding.tvEvolutions.text = "진화 후보: $parts$more"
+                val more = if (others.size > shown.size) " 외 ${others.size - shown.size}" else ""
+                binding.tvEvolutions.text = "진화: $parts$more"
                 binding.tvEvolutions.visibility = View.VISIBLE
             } else {
                 binding.tvEvolutions.visibility = View.GONE
             }
         } else {
             binding.leagueBox.visibility = View.GONE
+            binding.tvPowerUpCost.visibility = View.GONE
             binding.tvEvolutions.visibility = View.GONE
         }
 
-        val notes = ArrayList<String>()
-        if (!curOcrOk && curMeta == null && curCp == null) {
-            notes.add(getString(R.string.card_ocr_failed))
-        }
-        if (curMeta == null) {
-            notes.add(getString(R.string.card_unknown_meta))
-        }
-        if (curIsShiny && curShinyAuto) {
-            notes.add(
-                getString(
-                    if (curShinyFromColor) R.string.card_shiny_color else R.string.card_shiny_auto
-                )
-            )
-        }
-        if (curHasBackground && curBackgroundAuto) {
-            notes.add(getString(R.string.card_background_auto))
-        }
-        if (curShadowAuto && curMeta?.formLabel == PokemonDatabase.FORM_SHADOW) {
-            notes.add(getString(R.string.card_shadow_auto))
-        }
-        notes.add(
-            getString(
-                if (curBarsDetected) R.string.card_bars_ok else R.string.card_bars_low_confidence
-            )
-        )
-        notes.add(EvaluatorSettings.summaryLine(EvaluatorSettings.current()))
-        notes.add("기록에 자동 저장됨")
-        binding.tvNote.text = notes.joinToString("\n")
+        updateCardNoteOnly()
         return eval
     }
 
-    // ------------------------------------------------------------ ✨🖼️·폼·🏆 표시
+    private fun buildPowerUpCostLine(eval: Evaluation): String? {
+        val meta = curMeta ?: return null
+        val curLv = PowerUpCalculator.estimateLevel(meta, curAtk, curDef, curSta, curCp) ?: return null
+        val isShadow = meta.shadow && !curIsPurified
+        val parts = ArrayList<String>(2)
+        if (eval.type == RecommendationType.PVP) {
+            val gLv = eval.great?.ivRank?.level
+            val uLv = eval.ultra?.ivRank?.level
+            if (gLv != null && gLv > curLv) {
+                val c = PowerUpCalculator.costBetween(curLv, gLv, isShadow, curIsPurified)
+                parts.add("슈퍼(Lv${formatLevel(gLv)}): ${PowerUpCalculator.formatCostCompact(c)}")
+            }
+            if (uLv != null && uLv > curLv && parts.isEmpty()) {
+                val c = PowerUpCalculator.costBetween(curLv, uLv, isShadow, curIsPurified)
+                parts.add("하이퍼(Lv${formatLevel(uLv)}): ${PowerUpCalculator.formatCostCompact(c)}")
+            }
+        }
+        if (parts.isEmpty() && curLv < 40.0) {
+            val c40 = PowerUpCalculator.costBetween(curLv, 40.0, isShadow, curIsPurified)
+            parts.add("Lv40까지: ${PowerUpCalculator.formatCostCompact(c40)}")
+        } else if (parts.isEmpty() && curLv < 50.0) {
+            val c50 = PowerUpCalculator.costBetween(curLv, 50.0, isShadow, curIsPurified)
+            parts.add("Lv50까지: ${PowerUpCalculator.formatCostCompact(c50)}")
+        }
+        return if (parts.isEmpty()) null else "⚡ Lv${formatLevel(curLv)} · ${parts.joinToString(" | ")}"
+    }
+
+    /** 불필요한 반복 문구를 제거하고, 꼭 알려야 하는 상태(오류·색상추정·중복병합)만 표시한다. */
+    private fun updateCardNoteOnly() {
+        val binding = cardBinding ?: return
+        val notes = ArrayList<String>(3)
+        if (!curOcrOk && curMeta == null && curCp == null) {
+            notes.add(getString(R.string.card_ocr_failed))
+        }
+        if (!curBarsDetected) {
+            notes.add(getString(R.string.card_bars_low_confidence))
+        }
+        if (curIsShiny && curShinyAuto && curShinyFromColor) {
+            notes.add(getString(R.string.card_shiny_color))
+        }
+        if (curMergedIntoExisting) {
+            notes.add(getString(R.string.card_merged_duplicate))
+        }
+        if (notes.isEmpty()) {
+            binding.tvNote.visibility = View.GONE
+        } else {
+            binding.tvNote.text = notes.joinToString("\n")
+            binding.tvNote.visibility = View.VISIBLE
+        }
+    }
+
+    // ------------------------------------------------------------ 칩 · 쇼케이스
+
+    private fun styleChip(view: android.widget.TextView, label: String, selected: Boolean) {
+        view.text = label
+        view.background = ContextCompat.getDrawable(
+            this,
+            if (selected) R.drawable.bg_chip_on else R.drawable.bg_chip_off
+        )
+        view.setTextColor(if (selected) 0xFF3A2A00.toInt() else 0xFFE8E8EE.toInt())
+    }
 
     private fun refreshFlagChips() {
         val binding = cardBinding ?: return
-        binding.chipShiny.text = getString(
-            if (curIsShiny) R.string.chip_shiny_on else R.string.chip_shiny_off
-        )
-        binding.chipShiny.background = ContextCompat.getDrawable(
-            this,
-            if (curIsShiny) R.drawable.bg_chip_on else R.drawable.bg_chip_off
-        )
-        binding.chipShiny.setTextColor(if (curIsShiny) 0xFF3A2A00.toInt() else 0xFFE8E8EE.toInt())
-
-        binding.chipBackground.text = getString(
-            if (curHasBackground) R.string.chip_background_on else R.string.chip_background_off
-        )
-        binding.chipBackground.background = ContextCompat.getDrawable(
-            this,
-            if (curHasBackground) R.drawable.bg_chip_on else R.drawable.bg_chip_off
-        )
-        binding.chipBackground.setTextColor(
-            if (curHasBackground) 0xFF3A2A00.toInt() else 0xFFE8E8EE.toInt()
-        )
+        styleChip(binding.chipShiny, getString(if (curIsShiny) R.string.chip_shiny_on else R.string.chip_shiny_off), curIsShiny)
+        styleChip(binding.chipBackground, getString(if (curHasBackground) R.string.chip_background_on else R.string.chip_background_off), curHasBackground)
+        styleChip(binding.chipDynamax, getString(if (curIsDynamax) R.string.chip_dynamax_on else R.string.chip_dynamax_off), curIsDynamax)
+        styleChip(binding.chipGigantamax, getString(if (curIsGigantamax) R.string.chip_gigantamax_on else R.string.chip_gigantamax_off), curIsGigantamax)
+        styleChip(binding.chipPurified, getString(if (curIsPurified) R.string.chip_purified_on else R.string.chip_purified_off), curIsPurified)
     }
 
     private fun makeChip(label: String, selected: Boolean, onClick: () -> Unit): android.widget.TextView {
@@ -1192,7 +1470,7 @@ class OverlayService : Service() {
         )
         chip.isClickable = true
         chip.isFocusable = true
-        chip.setPadding(dp(9), dp(5), dp(9), dp(5))
+        chip.setPadding(dp(8), dp(4), dp(8), dp(4))
         chip.setOnClickListener { onClick() }
         val lp = android.widget.LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -1228,6 +1506,7 @@ class OverlayService : Service() {
             val chip = makeChip(label, label == currentLabel) {
                 if (option.speciesId != curMeta?.speciesId) {
                     curMeta = option
+                    if (option.shadow) curIsPurified = false
                     val eval = updateCardUi()
                     updateCurrentHistory(eval)
                     toast(getString(R.string.toast_form_changed, label))
@@ -1259,11 +1538,10 @@ class OverlayService : Service() {
             else -> getString(R.string.showcase_score_partial, b.label())
         }
         val detail = ArrayList<String>(4)
-        b.heightM?.let { detail.add("키 ${formatDecimal(it)}m") }
-        b.weightKg?.let { detail.add("몸무게 ${formatDecimal(it)}kg") }
+        b.heightM?.let { detail.add("${formatDecimal(it)}m") }
+        b.weightKg?.let { detail.add("${formatDecimal(it)}kg") }
         b.sizeTag?.let { detail.add(it) }
-        detail.add("개체값 ${b.atk}/${b.def}/${b.sta}")
-        return header + "\n" + detail.joinToString(" · ") + " · 탭하여 수정"
+        return if (detail.isEmpty()) header else "$header (${detail.joinToString(" · ")}) · 탭 수정"
     }
 
     private fun barTint(value: Int): ColorStateList {
@@ -1317,8 +1595,15 @@ class OverlayService : Service() {
     companion object {
         const val ACTION_START = "com.pogoivoverlay.action.START_OVERLAY"
         const val ACTION_STOP = "com.pogoivoverlay.action.STOP_OVERLAY"
+        const val ACTION_RESET_POSITIONS = "com.pogoivoverlay.action.RESET_POSITIONS"
         const val EXTRA_RESULT_CODE = "extra_result_code"
         const val EXTRA_RESULT_DATA = "extra_result_data"
+
+        private const val UI_PREFS_NAME = "overlay_ui_prefs"
+        private const val KEY_FAB_X = "fab_x"
+        private const val KEY_FAB_Y = "fab_y"
+        private const val KEY_CARD_X = "card_x"
+        private const val KEY_CARD_Y = "card_y"
 
         private const val CHANNEL_ID = "pogo_iv_overlay_channel"
         private const val NOTIFICATION_ID = 1001

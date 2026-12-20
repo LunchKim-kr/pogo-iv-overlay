@@ -1,6 +1,6 @@
 {
-  "versionCode": 6,
-  "versionName": "2.2.2",
+  "versionCode": 7,
+  "versionName": "3.0.0",
   "apkUrl": "https://github.com/LunchKim-kr/pogo-iv-overlay/releases/download/latest-build/app-debug.apk",
-  "notes": "포켓몬 대표색 비교 기반 이로치 자동 인식 추가 (색상 차이 큰 종 대상)"
+  "notes": "v3.0.0 대규모 개편: 정밀 판정(CP함정·공15 96%+·그림자 정화경고·레거시 진화보류), 다이맥스/거다이/정화 인식, IV버튼·창이동 수정, 3탭 UI·종별 정리·육성비용·닉네임/박사행 복사"
 }

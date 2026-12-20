@@ -5,6 +5,7 @@
     android:background="@drawable/bg_overlay_card"
     android:orientation="vertical">
 
+    <!-- 드래그 핸들 + 상단 유틸리티 -->
     <LinearLayout
         android:id="@+id/dragHandle"
         android:layout_width="match_parent"
@@ -13,25 +14,61 @@
         android:orientation="horizontal">
 
         <TextView
+            android:id="@+id/tvDragTitle"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
-            android:text="@string/card_title"
+            android:paddingTop="4dp"
+            android:paddingBottom="4dp"
+            android:text="@string/card_drag_handle"
             android:textColor="#FFFFB74D"
-            android:textSize="13sp"
+            android:textSize="12sp"
             android:textStyle="bold" />
 
         <TextView
+            android:id="@+id/btnToggleMini"
+            android:layout_width="wrap_content"
+            android:layout_height="28dp"
+            android:layout_marginEnd="4dp"
+            android:background="@drawable/bg_card_button"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center"
+            android:paddingStart="8dp"
+            android:paddingEnd="8dp"
+            android:text="@string/btn_card_mini"
+            android:textColor="#FFE3F2FD"
+            android:textSize="11sp" />
+
+        <TextView
+            android:id="@+id/btnCopyNick"
+            android:layout_width="wrap_content"
+            android:layout_height="28dp"
+            android:layout_marginEnd="4dp"
+            android:background="@drawable/bg_card_button"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center"
+            android:paddingStart="8dp"
+            android:paddingEnd="8dp"
+            android:text="@string/btn_copy_nick"
+            android:textColor="#FFFFE0A3"
+            android:textSize="11sp" />
+
+        <TextView
             android:id="@+id/btnClose"
-            android:layout_width="32dp"
-            android:layout_height="32dp"
+            android:layout_width="28dp"
+            android:layout_height="28dp"
+            android:clickable="true"
+            android:focusable="true"
             android:gravity="center"
             android:text="@string/btn_close_x"
             android:textColor="#CCFFFFFF"
-            android:textSize="16sp" />
+            android:textSize="15sp" />
 
     </LinearLayout>
 
+    <!-- 공통 상단: 포켓몬 이름 / CP / IV% -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
@@ -45,7 +82,7 @@
             android:layout_height="wrap_content"
             android:text="@string/card_name_unknown"
             android:textColor="#FFFFFFFF"
-            android:textSize="20sp"
+            android:textSize="19sp"
             android:textStyle="bold" />
 
         <TextView
@@ -55,401 +92,507 @@
             android:layout_marginStart="8dp"
             android:text="@string/card_cp_unknown"
             android:textColor="#FFFFCC80"
-            android:textSize="15sp"
+            android:textSize="14sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/tvIv"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="8dp"
+            android:layout_weight="1"
+            android:gravity="end"
+            android:text="--/45 (--%)"
+            android:textColor="#FFE0E0E0"
+            android:textSize="13sp"
             android:textStyle="bold" />
 
     </LinearLayout>
 
-    <TextView
-        android:id="@+id/tvIv"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="2dp"
-        android:text="개체값 --/45 (--%)"
-        android:textColor="#FFE0E0E0"
-        android:textSize="14sp" />
-
-    <!-- ✨ 이로치 · 🖼️ 배경 토글 + 지역폼 선택 (가로 스크롤) -->
-    <HorizontalScrollView
+    <!-- 미니 모드 요약 (연속 스캔용) -->
+    <LinearLayout
+        android:id="@+id/cardMiniContent"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="6dp"
-        android:clipToPadding="false"
-        android:fillViewport="false"
-        android:scrollbars="none">
+        android:orientation="vertical"
+        android:visibility="gone">
 
-        <LinearLayout
-            android:id="@+id/flagRow"
-            android:layout_width="wrap_content"
+        <TextView
+            android:id="@+id/tvMiniVerdict"
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            android:textColor="#FFFFD54F"
+            android:textSize="14sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/tvMiniDetail"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="2dp"
+            android:textColor="#FFD6D6E0"
+            android:textSize="12sp" />
+
+    </LinearLayout>
+
+    <!-- 일반(확장) 모드 본문 -->
+    <LinearLayout
+        android:id="@+id/cardFullContent"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical">
+
+        <!-- 특수개체 1탭 토글 칩 + 지역/그림자 폼 칩 -->
+        <HorizontalScrollView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:clipToPadding="false"
+            android:fillViewport="false"
+            android:scrollbars="none">
+
+            <LinearLayout
+                android:id="@+id/flagRow"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:id="@+id/chipShiny"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:background="@drawable/bg_chip_off"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:paddingStart="8dp"
+                    android:paddingTop="4dp"
+                    android:paddingEnd="8dp"
+                    android:paddingBottom="4dp"
+                    android:text="@string/chip_shiny_off"
+                    android:textColor="#FFE8E8EE"
+                    android:textSize="11sp" />
+
+                <TextView
+                    android:id="@+id/chipBackground"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="5dp"
+                    android:background="@drawable/bg_chip_off"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:paddingStart="8dp"
+                    android:paddingTop="4dp"
+                    android:paddingEnd="8dp"
+                    android:paddingBottom="4dp"
+                    android:text="@string/chip_background_off"
+                    android:textColor="#FFE8E8EE"
+                    android:textSize="11sp" />
+
+                <TextView
+                    android:id="@+id/chipDynamax"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="5dp"
+                    android:background="@drawable/bg_chip_off"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:paddingStart="8dp"
+                    android:paddingTop="4dp"
+                    android:paddingEnd="8dp"
+                    android:paddingBottom="4dp"
+                    android:text="@string/chip_dynamax_off"
+                    android:textColor="#FFE8E8EE"
+                    android:textSize="11sp" />
+
+                <TextView
+                    android:id="@+id/chipGigantamax"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="5dp"
+                    android:background="@drawable/bg_chip_off"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:paddingStart="8dp"
+                    android:paddingTop="4dp"
+                    android:paddingEnd="8dp"
+                    android:paddingBottom="4dp"
+                    android:text="@string/chip_gigantamax_off"
+                    android:textColor="#FFE8E8EE"
+                    android:textSize="11sp" />
+
+                <TextView
+                    android:id="@+id/chipPurified"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="5dp"
+                    android:background="@drawable/bg_chip_off"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:paddingStart="8dp"
+                    android:paddingTop="4dp"
+                    android:paddingEnd="8dp"
+                    android:paddingBottom="4dp"
+                    android:text="@string/chip_purified_off"
+                    android:textColor="#FFE8E8EE"
+                    android:textSize="11sp" />
+
+                <LinearLayout
+                    android:id="@+id/formChips"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal" />
+
+            </LinearLayout>
+
+        </HorizontalScrollView>
+
+        <!-- 공격 바 -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
             android:gravity="center_vertical"
             android:orientation="horizontal">
 
             <TextView
-                android:id="@+id/chipShiny"
-                android:layout_width="wrap_content"
+                android:layout_width="32dp"
                 android:layout_height="wrap_content"
-                android:background="@drawable/bg_chip_off"
-                android:clickable="true"
-                android:focusable="true"
-                android:paddingStart="9dp"
-                android:paddingTop="5dp"
-                android:paddingEnd="9dp"
-                android:paddingBottom="5dp"
-                android:text="@string/chip_shiny_off"
-                android:textColor="#FFE8E8EE"
-                android:textSize="11sp" />
+                android:text="@string/label_attack"
+                android:textColor="#FFD6D6E0"
+                android:textSize="12sp" />
 
             <TextView
-                android:id="@+id/chipBackground"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="5dp"
-                android:background="@drawable/bg_chip_off"
+                android:id="@+id/btnAtkMinus"
+                android:layout_width="28dp"
+                android:layout_height="28dp"
+                android:background="@drawable/bg_stat_button"
                 android:clickable="true"
                 android:focusable="true"
-                android:paddingStart="9dp"
-                android:paddingTop="5dp"
-                android:paddingEnd="9dp"
-                android:paddingBottom="5dp"
-                android:text="@string/chip_background_off"
-                android:textColor="#FFE8E8EE"
-                android:textSize="11sp" />
+                android:gravity="center"
+                android:includeFontPadding="false"
+                android:text="−"
+                android:textColor="#FFFFFFFF"
+                android:textSize="16sp"
+                android:textStyle="bold" />
 
-            <LinearLayout
-                android:id="@+id/formChips"
-                android:layout_width="wrap_content"
+            <TextView
+                android:id="@+id/tvAtk"
+                android:layout_width="26dp"
                 android:layout_height="wrap_content"
-                android:gravity="center_vertical"
-                android:orientation="horizontal" />
+                android:gravity="center"
+                android:text="0"
+                android:textColor="#FFFFFFFF"
+                android:textSize="14sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/btnAtkPlus"
+                android:layout_width="28dp"
+                android:layout_height="28dp"
+                android:background="@drawable/bg_stat_button"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center"
+                android:includeFontPadding="false"
+                android:text="+"
+                android:textColor="#FFFFFFFF"
+                android:textSize="16sp"
+                android:textStyle="bold" />
+
+            <ProgressBar
+                android:id="@+id/pbAtk"
+                style="?android:attr/progressBarStyleHorizontal"
+                android:layout_width="0dp"
+                android:layout_height="9dp"
+                android:layout_marginStart="8dp"
+                android:layout_weight="1"
+                android:indeterminate="false"
+                android:max="15"
+                android:progress="0"
+                android:progressBackgroundTint="#40FFFFFF"
+                android:progressTint="@color/bar_orange" />
 
         </LinearLayout>
 
-    </HorizontalScrollView>
-
-    <!-- Attack row -->
-    <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="10dp"
-        android:gravity="center_vertical"
-        android:orientation="horizontal">
-
-        <TextView
-            android:layout_width="36dp"
+        <!-- 방어 바 -->
+        <LinearLayout
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="@string/label_attack"
-            android:textColor="#FFD6D6E0"
-            android:textSize="13sp" />
+            android:layout_marginTop="5dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
 
-        <TextView
-            android:id="@+id/btnAtkMinus"
-            android:layout_width="30dp"
-            android:layout_height="30dp"
-            android:background="@drawable/bg_stat_button"
-            android:clickable="true"
-            android:focusable="true"
-            android:gravity="center"
-            android:includeFontPadding="false"
-            android:text="−"
-            android:textColor="#FFFFFFFF"
-            android:textSize="18sp"
-            android:textStyle="bold" />
+            <TextView
+                android:layout_width="32dp"
+                android:layout_height="wrap_content"
+                android:text="@string/label_defense"
+                android:textColor="#FFD6D6E0"
+                android:textSize="12sp" />
 
-        <TextView
-            android:id="@+id/tvAtk"
-            android:layout_width="28dp"
+            <TextView
+                android:id="@+id/btnDefMinus"
+                android:layout_width="28dp"
+                android:layout_height="28dp"
+                android:background="@drawable/bg_stat_button"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center"
+                android:includeFontPadding="false"
+                android:text="−"
+                android:textColor="#FFFFFFFF"
+                android:textSize="16sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/tvDef"
+                android:layout_width="26dp"
+                android:layout_height="wrap_content"
+                android:gravity="center"
+                android:text="0"
+                android:textColor="#FFFFFFFF"
+                android:textSize="14sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/btnDefPlus"
+                android:layout_width="28dp"
+                android:layout_height="28dp"
+                android:background="@drawable/bg_stat_button"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center"
+                android:includeFontPadding="false"
+                android:text="+"
+                android:textColor="#FFFFFFFF"
+                android:textSize="16sp"
+                android:textStyle="bold" />
+
+            <ProgressBar
+                android:id="@+id/pbDef"
+                style="?android:attr/progressBarStyleHorizontal"
+                android:layout_width="0dp"
+                android:layout_height="9dp"
+                android:layout_marginStart="8dp"
+                android:layout_weight="1"
+                android:indeterminate="false"
+                android:max="15"
+                android:progress="0"
+                android:progressBackgroundTint="#40FFFFFF"
+                android:progressTint="@color/bar_orange" />
+
+        </LinearLayout>
+
+        <!-- 체력 바 -->
+        <LinearLayout
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:gravity="center"
-            android:text="0"
-            android:textColor="#FFFFFFFF"
+            android:layout_marginTop="5dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <TextView
+                android:layout_width="32dp"
+                android:layout_height="wrap_content"
+                android:text="@string/label_stamina"
+                android:textColor="#FFD6D6E0"
+                android:textSize="12sp" />
+
+            <TextView
+                android:id="@+id/btnStaMinus"
+                android:layout_width="28dp"
+                android:layout_height="28dp"
+                android:background="@drawable/bg_stat_button"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center"
+                android:includeFontPadding="false"
+                android:text="−"
+                android:textColor="#FFFFFFFF"
+                android:textSize="16sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/tvSta"
+                android:layout_width="26dp"
+                android:layout_height="wrap_content"
+                android:gravity="center"
+                android:text="0"
+                android:textColor="#FFFFFFFF"
+                android:textSize="14sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/btnStaPlus"
+                android:layout_width="28dp"
+                android:layout_height="28dp"
+                android:background="@drawable/bg_stat_button"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center"
+                android:includeFontPadding="false"
+                android:text="+"
+                android:textColor="#FFFFFFFF"
+                android:textSize="16sp"
+                android:textStyle="bold" />
+
+            <ProgressBar
+                android:id="@+id/pbSta"
+                style="?android:attr/progressBarStyleHorizontal"
+                android:layout_width="0dp"
+                android:layout_height="9dp"
+                android:layout_marginStart="8dp"
+                android:layout_weight="1"
+                android:indeterminate="false"
+                android:max="15"
+                android:progress="0"
+                android:progressBackgroundTint="#40FFFFFF"
+                android:progressTint="@color/bar_orange" />
+
+        </LinearLayout>
+
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:layout_marginTop="8dp"
+            android:layout_marginBottom="6dp"
+            android:background="#26FFFFFF" />
+
+        <TextView
+            android:id="@+id/tvVerdict"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text=""
+            android:textColor="#FFFFD54F"
             android:textSize="15sp"
             android:textStyle="bold" />
 
         <TextView
-            android:id="@+id/btnAtkPlus"
-            android:layout_width="30dp"
-            android:layout_height="30dp"
-            android:background="@drawable/bg_stat_button"
-            android:clickable="true"
-            android:focusable="true"
-            android:gravity="center"
-            android:includeFontPadding="false"
-            android:text="+"
-            android:textColor="#FFFFFFFF"
-            android:textSize="18sp"
-            android:textStyle="bold" />
-
-        <ProgressBar
-            android:id="@+id/pbAtk"
-            style="?android:attr/progressBarStyleHorizontal"
-            android:layout_width="0dp"
-            android:layout_height="10dp"
-            android:layout_marginStart="8dp"
-            android:layout_weight="1"
-            android:indeterminate="false"
-            android:max="15"
-            android:progress="0"
-            android:progressBackgroundTint="#40FFFFFF"
-            android:progressTint="@color/bar_orange" />
-
-    </LinearLayout>
-
-    <!-- Defense row -->
-    <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="6dp"
-        android:gravity="center_vertical"
-        android:orientation="horizontal">
-
-        <TextView
-            android:layout_width="36dp"
-            android:layout_height="wrap_content"
-            android:text="@string/label_defense"
-            android:textColor="#FFD6D6E0"
-            android:textSize="13sp" />
-
-        <TextView
-            android:id="@+id/btnDefMinus"
-            android:layout_width="30dp"
-            android:layout_height="30dp"
-            android:background="@drawable/bg_stat_button"
-            android:clickable="true"
-            android:focusable="true"
-            android:gravity="center"
-            android:includeFontPadding="false"
-            android:text="−"
-            android:textColor="#FFFFFFFF"
-            android:textSize="18sp"
-            android:textStyle="bold" />
-
-        <TextView
-            android:id="@+id/tvDef"
-            android:layout_width="28dp"
-            android:layout_height="wrap_content"
-            android:gravity="center"
-            android:text="0"
-            android:textColor="#FFFFFFFF"
-            android:textSize="15sp"
-            android:textStyle="bold" />
-
-        <TextView
-            android:id="@+id/btnDefPlus"
-            android:layout_width="30dp"
-            android:layout_height="30dp"
-            android:background="@drawable/bg_stat_button"
-            android:clickable="true"
-            android:focusable="true"
-            android:gravity="center"
-            android:includeFontPadding="false"
-            android:text="+"
-            android:textColor="#FFFFFFFF"
-            android:textSize="18sp"
-            android:textStyle="bold" />
-
-        <ProgressBar
-            android:id="@+id/pbDef"
-            style="?android:attr/progressBarStyleHorizontal"
-            android:layout_width="0dp"
-            android:layout_height="10dp"
-            android:layout_marginStart="8dp"
-            android:layout_weight="1"
-            android:indeterminate="false"
-            android:max="15"
-            android:progress="0"
-            android:progressBackgroundTint="#40FFFFFF"
-            android:progressTint="@color/bar_orange" />
-
-    </LinearLayout>
-
-    <!-- Stamina row -->
-    <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="6dp"
-        android:gravity="center_vertical"
-        android:orientation="horizontal">
-
-        <TextView
-            android:layout_width="36dp"
-            android:layout_height="wrap_content"
-            android:text="@string/label_stamina"
-            android:textColor="#FFD6D6E0"
-            android:textSize="13sp" />
-
-        <TextView
-            android:id="@+id/btnStaMinus"
-            android:layout_width="30dp"
-            android:layout_height="30dp"
-            android:background="@drawable/bg_stat_button"
-            android:clickable="true"
-            android:focusable="true"
-            android:gravity="center"
-            android:includeFontPadding="false"
-            android:text="−"
-            android:textColor="#FFFFFFFF"
-            android:textSize="18sp"
-            android:textStyle="bold" />
-
-        <TextView
-            android:id="@+id/tvSta"
-            android:layout_width="28dp"
-            android:layout_height="wrap_content"
-            android:gravity="center"
-            android:text="0"
-            android:textColor="#FFFFFFFF"
-            android:textSize="15sp"
-            android:textStyle="bold" />
-
-        <TextView
-            android:id="@+id/btnStaPlus"
-            android:layout_width="30dp"
-            android:layout_height="30dp"
-            android:background="@drawable/bg_stat_button"
-            android:clickable="true"
-            android:focusable="true"
-            android:gravity="center"
-            android:includeFontPadding="false"
-            android:text="+"
-            android:textColor="#FFFFFFFF"
-            android:textSize="18sp"
-            android:textStyle="bold" />
-
-        <ProgressBar
-            android:id="@+id/pbSta"
-            style="?android:attr/progressBarStyleHorizontal"
-            android:layout_width="0dp"
-            android:layout_height="10dp"
-            android:layout_marginStart="8dp"
-            android:layout_weight="1"
-            android:indeterminate="false"
-            android:max="15"
-            android:progress="0"
-            android:progressBackgroundTint="#40FFFFFF"
-            android:progressTint="@color/bar_orange" />
-
-    </LinearLayout>
-
-    <View
-        android:layout_width="match_parent"
-        android:layout_height="1dp"
-        android:layout_marginTop="10dp"
-        android:layout_marginBottom="8dp"
-        android:background="#26FFFFFF" />
-
-    <TextView
-        android:id="@+id/tvVerdict"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:text=""
-        android:textColor="#FFFFD54F"
-        android:textSize="16sp"
-        android:textStyle="bold" />
-
-    <TextView
-        android:id="@+id/tvReason"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="2dp"
-        android:lineSpacingExtra="2dp"
-        android:text=""
-        android:textColor="#FFE8E8EE"
-        android:textSize="13sp" />
-
-    <!-- 🏆 쇼케이스 예상 점수 (탭하면 키·몸무게 입력 창) -->
-    <TextView
-        android:id="@+id/tvShowcase"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="6dp"
-        android:background="@drawable/bg_league_box"
-        android:clickable="true"
-        android:focusable="true"
-        android:lineSpacingExtra="1dp"
-        android:paddingStart="8dp"
-        android:paddingTop="6dp"
-        android:paddingEnd="8dp"
-        android:paddingBottom="6dp"
-        android:text="@string/showcase_unknown"
-        android:textColor="#FFFFE0A3"
-        android:textSize="12sp"
-        android:textStyle="bold" />
-
-    <!-- Per-league IV rank + PvPoke meta rank breakdown -->
-    <LinearLayout
-        android:id="@+id/leagueBox"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="8dp"
-        android:background="@drawable/bg_league_box"
-        android:orientation="vertical"
-        android:paddingStart="8dp"
-        android:paddingTop="6dp"
-        android:paddingEnd="8dp"
-        android:paddingBottom="6dp">
-
-        <TextView
-            android:id="@+id/tvGreat"
+            android:id="@+id/tvReason"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="슈퍼리그 · --"
-            android:textColor="#FFE3F2FD"
+            android:layout_marginTop="2dp"
+            android:lineSpacingExtra="2dp"
+            android:text=""
+            android:textColor="#FFE8E8EE"
             android:textSize="12sp" />
 
+        <!-- 핵심 경고/안내 박스 (정화 금지, CP 함정, 레거시/진화 보류) -->
         <TextView
-            android:id="@+id/tvUltra"
+            android:id="@+id/tvAlerts"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="3dp"
-            android:text="하이퍼리그 · --"
-            android:textColor="#FFE3F2FD"
-            android:textSize="12sp" />
+            android:layout_marginTop="6dp"
+            android:background="@drawable/bg_alert_box"
+            android:lineSpacingExtra="2dp"
+            android:paddingStart="8dp"
+            android:paddingTop="6dp"
+            android:paddingEnd="8dp"
+            android:paddingBottom="6dp"
+            android:textColor="#FFFFCCBC"
+            android:textSize="11sp"
+            android:visibility="gone" />
 
-        <TextView
-            android:id="@+id/tvMaster"
+        <!-- 리그별 순위 + 효율 + 진화 후보 -->
+        <LinearLayout
+            android:id="@+id/leagueBox"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="3dp"
-            android:text="마스터 / 레이드 · --"
-            android:textColor="#FFE3F2FD"
-            android:textSize="12sp" />
+            android:layout_marginTop="6dp"
+            android:background="@drawable/bg_league_box"
+            android:orientation="vertical"
+            android:paddingStart="8dp"
+            android:paddingTop="6dp"
+            android:paddingEnd="8dp"
+            android:paddingBottom="6dp">
 
+            <TextView
+                android:id="@+id/tvGreat"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="슈퍼 · --"
+                android:textColor="#FFE3F2FD"
+                android:textSize="11.5sp" />
+
+            <TextView
+                android:id="@+id/tvUltra"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:text="하이퍼 · --"
+                android:textColor="#FFE3F2FD"
+                android:textSize="11.5sp" />
+
+            <TextView
+                android:id="@+id/tvMaster"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:text="마스터/레이드 · --"
+                android:textColor="#FFE3F2FD"
+                android:textSize="11.5sp" />
+
+            <TextView
+                android:id="@+id/tvPowerUpCost"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:textColor="#FFAED581"
+                android:textSize="11sp"
+                android:visibility="gone" />
+
+            <TextView
+                android:id="@+id/tvEvolutions"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="3dp"
+                android:lineSpacingExtra="1dp"
+                android:text=""
+                android:textColor="#FFB0BEC5"
+                android:textSize="10.5sp"
+                android:visibility="gone" />
+
+        </LinearLayout>
+
+        <!-- 쇼케이스 (탭하여 입력) -->
         <TextView
-            android:id="@+id/tvEvolutions"
+            android:id="@+id/tvShowcase"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="5dp"
+            android:background="@drawable/bg_league_box"
+            android:clickable="true"
+            android:focusable="true"
+            android:lineSpacingExtra="1dp"
+            android:paddingStart="8dp"
+            android:paddingTop="5dp"
+            android:paddingEnd="8dp"
+            android:paddingBottom="5dp"
+            android:text="@string/showcase_unknown"
+            android:textColor="#FFFFE0A3"
+            android:textSize="11sp"
+            android:textStyle="bold" />
+
+        <!-- 문제가 있거나 안내가 필요한 경우에만 표시되는 간결한 노트 -->
+        <TextView
+            android:id="@+id/tvNote"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="4dp"
-            android:lineSpacingExtra="1dp"
             android:text=""
-            android:textColor="#FFB0BEC5"
-            android:textSize="11sp"
+            android:textColor="#FFFFB74D"
+            android:textSize="10.5sp"
             android:visibility="gone" />
 
     </LinearLayout>
 
-    <TextView
-        android:id="@+id/tvTierInfo"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="6dp"
-        android:text=""
-        android:textColor="#FFB0BEC5"
-        android:textSize="12sp" />
-
-    <TextView
-        android:id="@+id/tvNote"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="4dp"
-        android:text=""
-        android:textColor="#FF90A4AE"
-        android:textSize="11sp" />
-
+    <!-- 하단 액션 버튼 (컴팩트 1줄) -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="10dp"
+        android:layout_marginTop="8dp"
         android:orientation="horizontal">
 
         <TextView
@@ -461,84 +604,62 @@
             android:clickable="true"
             android:focusable="true"
             android:gravity="center"
-            android:paddingTop="9dp"
-            android:paddingBottom="9dp"
+            android:paddingTop="8dp"
+            android:paddingBottom="8dp"
             android:text="@string/btn_reanalyze"
             android:textColor="#FFFFFFFF"
-            android:textSize="12sp" />
+            android:textSize="11.5sp" />
 
         <TextView
             android:id="@+id/btnEditName"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginStart="6dp"
+            android:layout_marginStart="5dp"
             android:background="@drawable/bg_card_button"
             android:clickable="true"
             android:focusable="true"
             android:gravity="center"
-            android:paddingStart="8dp"
-            android:paddingTop="9dp"
-            android:paddingEnd="8dp"
-            android:paddingBottom="9dp"
+            android:paddingStart="9dp"
+            android:paddingTop="8dp"
+            android:paddingEnd="9dp"
+            android:paddingBottom="8dp"
             android:text="@string/btn_edit_name"
             android:textColor="#FFFFFFFF"
-            android:textSize="12sp" />
+            android:textSize="11.5sp" />
 
         <TextView
             android:id="@+id/btnHistory"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginStart="6dp"
+            android:layout_marginStart="5dp"
             android:background="@drawable/bg_card_button"
             android:clickable="true"
             android:focusable="true"
             android:gravity="center"
-            android:paddingStart="8dp"
-            android:paddingTop="9dp"
-            android:paddingEnd="8dp"
-            android:paddingBottom="9dp"
+            android:paddingStart="9dp"
+            android:paddingTop="8dp"
+            android:paddingEnd="9dp"
+            android:paddingBottom="8dp"
             android:text="@string/btn_history"
             android:textColor="#FFFFFFFF"
-            android:textSize="12sp" />
-
-    </LinearLayout>
-
-    <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="6dp"
-        android:orientation="horizontal">
-
-        <TextView
-            android:id="@+id/btnCloseCard"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:background="@drawable/bg_card_button"
-            android:clickable="true"
-            android:focusable="true"
-            android:gravity="center"
-            android:paddingTop="9dp"
-            android:paddingBottom="9dp"
-            android:text="@string/btn_close"
-            android:textColor="#FFFFFFFF"
-            android:textSize="12sp" />
+            android:textSize="11.5sp" />
 
         <TextView
             android:id="@+id/btnOverlayOff"
-            android:layout_width="0dp"
+            android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginStart="6dp"
-            android:layout_weight="1"
+            android:layout_marginStart="5dp"
             android:background="@drawable/bg_card_button_danger"
             android:clickable="true"
             android:focusable="true"
             android:gravity="center"
-            android:paddingTop="9dp"
-            android:paddingBottom="9dp"
-            android:text="@string/btn_overlay_off"
+            android:paddingStart="9dp"
+            android:paddingTop="8dp"
+            android:paddingEnd="9dp"
+            android:paddingBottom="8dp"
+            android:text="@string/btn_overlay_off_short"
             android:textColor="#FFFFD6D6"
-            android:textSize="12sp" />
+            android:textSize="11.5sp" />
 
     </LinearLayout>
 

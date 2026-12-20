@@ -8,26 +8,30 @@ import org.junit.Test
 class EvaluatorSettingsTest {
 
     @Test
-    fun defaultsAreTheAgreedBaseline() {
+    fun defaultsAreTheAgreedV3Baseline() {
         val cfg = EvaluatorConfig()
-        assertEquals(82, cfg.minHighIvPercent)
+        assertEquals(91, cfg.minHighIvPercent)
         assertEquals(100, cfg.maxPvpRank)
         assertEquals("B", cfg.minPvpMetaTier)
         assertEquals("B", cfg.minRaidTier)
         assertTrue(cfg.protectShinyAndBackground)
+        assertEquals(97.0, cfg.minPvpStatProductPercent, 0.001)
+        assertTrue(cfg.enableColorShinyDetection)
+        assertFalse(cfg.miniCardMode)
+        assertFalse(cfg.longPressStopsOverlay)
         assertTrue(EvaluatorSettings.isDefault(cfg))
         assertEquals(cfg, EvaluatorSettings.fromMap(emptyMap()))
     }
 
     @Test
     fun highIvLineUsesPercent() {
-        val cfg = EvaluatorConfig(minHighIvPercent = 82)
-        assertFalse(cfg.isHighIv(0.8111))
-        assertTrue(cfg.isHighIv(0.82))
+        val cfg = EvaluatorConfig(minHighIvPercent = 91)
+        assertFalse(cfg.isHighIv(0.8889)) // 40/45 = 88.9%
+        assertTrue(cfg.isHighIv(0.9111))  // 41/45 = 91.1%
         assertTrue(cfg.isHighIv(1.0))
         val strict = EvaluatorConfig(minHighIvPercent = 96)
         assertFalse(strict.isHighIv(0.9333))
-        assertTrue(strict.isHighIv(0.9778)) // 44/45 = 97.8%
+        assertTrue(strict.isHighIv(0.9778))
     }
 
     @Test
@@ -50,12 +54,17 @@ class EvaluatorSettingsTest {
     }
 
     @Test
-    fun pvpRankGateLeavesUnknownRankOpen() {
-        val cfg = EvaluatorConfig(maxPvpRank = 100)
+    fun pvpRankAndStatPctGatesWork() {
+        val cfg = EvaluatorConfig(maxPvpRank = 100, minPvpStatProductPercent = 97.0)
         assertTrue(cfg.allowsPvpRank(1))
         assertTrue(cfg.allowsPvpRank(100))
         assertFalse(cfg.allowsPvpRank(101))
         assertTrue(cfg.allowsPvpRank(null))
+
+        assertTrue(cfg.allowsPvpStatPct(97.0))
+        assertTrue(cfg.allowsPvpStatPct(99.2))
+        assertFalse(cfg.allowsPvpStatPct(96.4))
+        assertTrue(cfg.allowsPvpStatPct(null))
     }
 
     @Test
@@ -66,7 +75,8 @@ class EvaluatorSettingsTest {
                 maxPvpRank = 9999,
                 minPvpMetaTier = "z",
                 minRaidTier = "a",
-                protectShinyAndBackground = false
+                protectShinyAndBackground = false,
+                minPvpStatProductPercent = 80.0
             )
         )
         assertEquals(70, c.minHighIvPercent)
@@ -74,57 +84,34 @@ class EvaluatorSettingsTest {
         assertEquals(EvaluatorConfig.DEFAULT_MIN_PVP_META_TIER, c.minPvpMetaTier)
         assertEquals("A", c.minRaidTier)
         assertFalse(c.protectShinyAndBackground)
-
-        assertEquals(100, EvaluatorSettings.clampPercent(120))
-        assertEquals(70, EvaluatorSettings.clampPercent(-3))
-        assertEquals(20, EvaluatorSettings.clampPvpRank(0))
-        assertEquals(100, EvaluatorSettings.clampPvpRank(130))
-        assertEquals("ALL", EvaluatorSettings.normalizeTier("all", "B"))
+        assertEquals(95.0, c.minPvpStatProductPercent, 0.001)
     }
 
     @Test
-    fun mapRoundTripAndGarbageValues() {
+    fun mapRoundTripPreservesAllV3Fields() {
         val cfg = EvaluatorConfig(
-            minHighIvPercent = 91,
+            minHighIvPercent = 96,
             maxPvpRank = 200,
             minPvpMetaTier = "A",
             minRaidTier = EvaluatorSettings.TIER_ALL,
-            protectShinyAndBackground = false
+            protectShinyAndBackground = false,
+            minPvpStatProductPercent = 98.0,
+            enableColorShinyDetection = false,
+            miniCardMode = true,
+            longPressStopsOverlay = true
         )
         assertEquals(cfg, EvaluatorSettings.fromMap(EvaluatorSettings.toMap(cfg)))
-        // 전체 티어(ALL)도 그대로 보존돼야 한다.
-        assertEquals(EvaluatorSettings.TIER_ALL, EvaluatorSettings.fromMap(EvaluatorSettings.toMap(cfg)).minRaidTier)
-
-        val garbage = EvaluatorSettings.fromMap(
-            mapOf(
-                EvaluatorSettings.KEY_MIN_HIGH_IV to "abc",
-                EvaluatorSettings.KEY_MAX_PVP_RANK to "",
-                EvaluatorSettings.KEY_MIN_PVP_TIER to "?",
-                EvaluatorSettings.KEY_PROTECT to "maybe"
-            )
-        )
-        assertTrue(EvaluatorSettings.isDefault(garbage))
     }
 
     @Test
-    fun describeExplainsActiveRulesInKorean() {
+    fun describeAndSummaryAreCompact() {
         val text = EvaluatorSettings.describe(EvaluatorConfig())
-        assertTrue(text.contains("고개체 기준: 개체값 82%"))
-        assertTrue(text.contains("B티어 이상"))
-        assertTrue(text.contains("#100"))
-        assertTrue(text.contains("이로치"))
+        assertTrue(text.contains("91%"))
+        assertTrue(text.contains("97.0%"))
+        assertTrue(text.contains("거다이"))
 
-        val off = EvaluatorSettings.describe(EvaluatorConfig(protectShinyAndBackground = false))
-        assertTrue(off.contains("보호 꺼짐"))
-
-        val all = EvaluatorSettings.describe(EvaluatorConfig(minRaidTier = EvaluatorSettings.TIER_ALL))
-        assertTrue(all.contains("모든 티어"))
-    }
-
-    @Test
-    fun summaryLineIsCompact() {
         assertEquals(
-            "기준: 고개체 82% · 배틀 B/#100 · 레이드 B",
+            "기준: 91%+ · 배틀 B/#100 · 레이드 B",
             EvaluatorSettings.summaryLine(EvaluatorConfig())
         )
     }

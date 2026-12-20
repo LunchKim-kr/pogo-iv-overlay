@@ -725,32 +725,60 @@ data class Evaluation(
     val candidates: List<CandidateResult> = emptyList(),
     val isShiny: Boolean = false,
     val hasBackground: Boolean = false,
-    val formLabel: String? = null
+    val formLabel: String? = null,
+    val isShadow: Boolean = false,
+    val isPurified: Boolean = false,
+    val isDynamax: Boolean = false,
+    val isGigantamax: Boolean = false,
+    val actionTag: String = "",
+    val shadowAdvice: String? = null,
+    val legacyAdvice: String? = null,
+    val cpTrapWarning: String? = null,
+    val isTopPriorityRaid: Boolean = false
 ) {
     val ivPercentText: String
         get() = String.format(Locale.US, "%.1f%%", ivPercent)
 
-    /** 보관을 권하는 이유가 이로치/특별배경인지. */
+    /** 보관을 권하는 이유가 특수개체(이로치/배경/다이맥스/거다이맥스)인지. */
     val protectedForRareFlag: Boolean get() = type == RecommendationType.SHINY_BACKGROUND
 
     /** 카드/기록에 붙는 배지 문자열(예: "✨ 이로치 · 🖼️ 배경"). 없으면 null. */
     val rareBadge: String?
         get() = buildString {
-            if (isShiny) append("✨ 이로치")
+            if (isGigantamax) append("🔥 거다이")
+            else if (isDynamax) append("⚡ 다이맥스")
+            if (isShiny) {
+                if (isNotEmpty()) append(" · ")
+                append("✨ 이로치")
+            }
             if (hasBackground) {
                 if (isNotEmpty()) append(" · ")
                 append("🖼️ 배경")
             }
+            if (isPurified) {
+                if (isNotEmpty()) append(" · ")
+                append("💫 정화")
+            }
         }.takeIf { it.isNotEmpty() }
+
+    /** 카드 경고/안내 박스 문구 리스트 (있을 때만 노출). */
+    val alertLines: List<String>
+        get() = buildList {
+            shadowAdvice?.takeIf { it.isNotBlank() }?.let { add(it) }
+            cpTrapWarning?.takeIf { it.isNotBlank() }?.let { add(it) }
+            legacyAdvice?.takeIf { it.isNotBlank() }?.let { add(it) }
+        }
 }
 
 object PokemonEvaluator {
 
-    const val HEADLINE_PERFECT = "✨ 100% / 고개체 보관"
-    const val HEADLINE_RAID = "🌟 보관 추천 (레이드 / 마스터리그)"
-    const val HEADLINE_PVP = "⚔️ 배틀리그 유망주 (슈퍼 / 하이퍼리그)"
-    const val HEADLINE_TRANSFER = "🔄 사탕 / 교환 / 박사행 추천"
-    const val HEADLINE_SHINY_KEEP = "✨ 이로치 / 배경 보관 추천"
+    const val HEADLINE_PERFECT = "👑 100% 완벽 개체 보관"
+    const val HEADLINE_RAID_TOP = "👑 최우선 육성 (공15 · 96%+)"
+    const val HEADLINE_RAID = "🌟 보관 추천 (레이드 / 마스터)"
+    const val HEADLINE_SHADOW_RAID = "👤 그림자 육성 추천 (공격 +20%)"
+    const val HEADLINE_PVP = "⚔️ 배틀리그 유망주"
+    const val HEADLINE_TRANSFER = "🗑️ 박사행 / 교환 추천"
+    const val HEADLINE_SHINY_KEEP = "💎 특수개체 보관 / 교환 추천"
 
     fun tierLabel(tier: String): String = when (tier) {
         "S", "A", "B", "C", "D" -> "${tier}티어"
@@ -758,7 +786,11 @@ object PokemonEvaluator {
     }
 
     private fun thresholdTierLabel(tier: String): String =
-        if (tier == EvaluatorSettings.TIER_ALL) "전체 티어" else "${tier}티어 이상"
+        if (tier == EvaluatorSettings.TIER_ALL) "전체" else "${tier}티어+"
+
+    private fun formatLv(value: Double): String =
+        if (Math.abs(value - Math.round(value)) < 0.01) Math.round(value).toInt().toString()
+        else String.format(Locale.US, "%.1f", value)
 
     private fun leagueStatFor(meta: PokemonMeta, league: League, atk: Int, def: Int, sta: Int, ivPercent: Double): LeagueStat {
         val rank = if (league.cpCap != null) {
@@ -784,7 +816,6 @@ object PokemonEvaluator {
                 League.MASTER -> it.master
             }
         }
-        // Prefer species that actually have PvPoke meta ranking data, sorted by tier -> rank.
         val ranked = stats.filter { it.metaRank != null }
         if (ranked.isNotEmpty()) {
             return ranked.sortedWith(
@@ -795,19 +826,71 @@ object PokemonEvaluator {
                 )
             ).first()
         }
-        // No meta ranking data: highest IV rank percent (or scanned species).
         return stats.sortedWith(
             compareByDescending<LeagueStat> { it.rankPercent ?: -1.0 }
                 .thenBy { it.meta.baseAliasPriority }
         ).first()
     }
 
+    private fun buildShadowAdvice(
+        meta: PokemonMeta,
+        atk: Int,
+        def: Int,
+        sta: Int,
+        raidTop: Boolean,
+        pvpMetaUseful: Boolean
+    ): String? {
+        if (!meta.shadow) return null
+        val total = atk + def + sta
+        val pA = minOf(15, atk + 2)
+        val pD = minOf(15, def + 2)
+        val pS = minOf(15, sta + 2)
+        val pTotal = pA + pD + pS
+        val pPct = String.format(Locale.US, "%.1f%%", pTotal / 45.0 * 100.0)
+        return buildString {
+            if (raidTop || pvpMetaUseful) {
+                append("🚫 정화 금지 (그림자 공격 +20% 유지)")
+            } else {
+                append("👤 그림자 개체")
+            }
+            if (pTotal == 45 && total < 45) {
+                append(" · ✨ 정화 시 100% 가능 (성능 유지 vs 도감 100% 선택)")
+            } else if (total < 45) {
+                append("\n⚠️ 정화해도 100% 불가 (정화 시 ${pA}/${pD}/${pS} · ${pPct})")
+            }
+        }
+    }
+
+    private fun buildCpTrapWarning(stats: List<LeagueStat>, cfg: EvaluatorConfig): String? {
+        val trap = stats.firstOrNull { st ->
+            val r = st.ivRank ?: return@firstOrNull false
+            r.isCpCapTrap && cfg.allowsPvpTier(st.metaTier)
+        } ?: return null
+        val r = trap.ivRank!!
+        val pct = String.format(Locale.US, "%.1f%%", r.percentOfBest)
+        val nextCp = r.nextLevelCp ?: return null
+        return "⚠️ CP 상한 함정: ${trap.league.label} Lv ${formatLv(r.level)} CP ${r.cp} 멈춤 (+0.5Lv CP $nextCp 초과 · 효율 $pct)"
+    }
+
+    private fun isPvpSpread(atk: Int, def: Int, sta: Int, stat: LeagueStat): Boolean {
+        val r = stat.ivRank
+        if (r?.isXlSpecies == true) {
+            return r.percentOfBest >= 96.5
+        }
+        val lowAttack = atk <= 5 && def + sta >= 22
+        val midLowHighBulk = atk <= 7 && def >= 13 && sta >= 13 && (r?.percentOfBest ?: 0.0) >= 98.0
+        return lowAttack || midLowHighBulk
+    }
+
     /**
-     * Evaluates IV spread against Great/Ultra/Master leagues (exact stat product rank +
-     * PvPoke meta rank/tier) including evolution candidates.
-     *
-     * [config]의 기준선(고개체 %, PvP 순위/티어, 레이드 티어)을 그대로 적용하고,
-     * [isShiny] / [hasBackground]가 켜져 있고 보호 설정이 켜져 있으면 절대 박사행을 권하지 않는다.
+     * v3.0.0 정밀 평가:
+     * - 100%: PERFECT
+     * - 공격 15 + 96~100% (43~45/45): 최우선 육성 (RAID_MASTER, isTopPriorityRaid=true)
+     * - 배틀리그: 티어 + 순위 + 실제 스탯 효율(percentOfBest) + CP 상한 함정 감별 + 저공격 우선 (XL 예외)
+     * - 그림자: 레이드 유효 종 보정 + 정화 금지/정화 100% 불가 경고
+     * - 89% 이하(<=40/45) 일반 개체: 박사행 (TRANSFER)
+     * - 특수개체(거다이/다이맥스/스페셜배경/이로치): 보호 ON 시 박사행 차단 + 소장/교환 태그
+     * - 특전기술(레거시): 미진화 단계 시 진화 보류 알림
      */
     fun evaluate(
         meta: PokemonMeta?,
@@ -816,7 +899,10 @@ object PokemonEvaluator {
         staIn: Int,
         config: EvaluatorConfig = EvaluatorSettings.current(),
         isShiny: Boolean = false,
-        hasBackground: Boolean = false
+        hasBackground: Boolean = false,
+        isPurified: Boolean = false,
+        isDynamax: Boolean = false,
+        isGigantamax: Boolean = false
     ): Evaluation {
         val cfg = EvaluatorSettings.sanitize(config)
         val atk = atkIn.coerceIn(0, 15)
@@ -830,10 +916,11 @@ object PokemonEvaluator {
         if (meta == null) {
             return protectRare(
                 evaluateUnknown(atk, def, sta, total, percent, pctText, cfg),
-                cfg, isShiny, hasBackground, meta, total, pctText
+                cfg, isShiny, hasBackground, isPurified, isDynamax, isGigantamax, meta, total, pctText
             )
         }
 
+        val isShadow = meta.shadow && !isPurified
         val candidates = PokemonDatabase.evolutionCandidates(meta).map { c ->
             CandidateResult(
                 meta = c,
@@ -842,30 +929,35 @@ object PokemonEvaluator {
                 master = leagueStatFor(c, League.MASTER, atk, def, sta, percent)
             )
         }
-        val great = pickBest(candidates, League.GREAT)
-        val ultra = pickBest(candidates, League.ULTRA)
-        val master = pickBest(candidates, League.MASTER)
+        val great = pickBest(candidates, League.GREAT)!!
+        val ultra = pickBest(candidates, League.ULTRA)!!
+        val master = pickBest(candidates, League.MASTER)!!
 
-        val bestGreat = great!!
-        val bestUltra = ultra!!
-        val bestMaster = master!!
-        val greatTier = bestGreat.metaTier
-        val ultraTier = bestUltra.metaTier
-        val masterTier = bestMaster.metaTier
-        val raidTier = PokemonDatabase.raidTierFor(bestMaster.meta.baseAtk)
+        val greatTier = great.metaTier
+        val ultraTier = ultra.metaTier
+        val masterTier = master.metaTier
+        val raidTier = PokemonDatabase.raidTierFor(master.meta.baseAtk)
 
-        val tierLine = buildString {
-            append("레이드 ${tierLabel(raidTier)}")
-            append(" · 슈퍼 ${tierLabel(greatTier ?: "-")}")
-            append(" · 하이퍼 ${tierLabel(ultraTier ?: "-")}")
-            append(" · 마스터 ${tierLabel(masterTier ?: "-")}")
-        }
+        val tierLine = "레이드 ${tierLabel(raidTier)} · 슈퍼 ${tierLabel(greatTier ?: "-")} · 하이퍼 ${tierLabel(ultraTier ?: "-")} · 마스터 ${tierLabel(masterTier ?: "-")}"
 
         val raidTop = cfg.allowsRaidTier(raidTier)
         val masterTop = cfg.allowsPvpTier(masterTier)
-        // 슈퍼·하이퍼 중 '기준 티어'와 '기준 개체값 순위'를 모두 통과한 가장 좋은 리그를 PvP 대상으로 삼는다.
-        val pvpTarget = listOf(bestGreat, bestUltra)
-            .filter { cfg.allowsPvpTier(it.metaTier) && cfg.allowsPvpRank(it.ivRank?.rank) }
+        val pvpMetaUseful = cfg.allowsPvpTier(greatTier) || cfg.allowsPvpTier(ultraTier)
+
+        val cpTrapWarning = buildCpTrapWarning(listOf(great, ultra), cfg)
+        val shadowAdvice = if (isShadow) buildShadowAdvice(meta, atk, def, sta, raidTop, pvpMetaUseful) else null
+        val legacyAdvice = LegacyMoveDatabase.findAdvice(meta)?.compactLine
+
+        // 배틀리그 정밀판정: 티어 + 순위 + 실제 스탯 효율 + CP 함정 배제 + 저공격 우선 (XL 종 예외)
+        val pvpTarget = listOf(great, ultra)
+            .filter { st ->
+                val r = st.ivRank
+                cfg.allowsPvpTier(st.metaTier) &&
+                    cfg.allowsPvpRank(r?.rank) &&
+                    cfg.allowsPvpStatPct(r?.percentOfBest) &&
+                    r?.isCpCapTrap != true &&
+                    isPvpSpread(atk, def, sta, st)
+            }
             .minWithOrNull(
                 compareBy<LeagueStat>(
                     { PokemonDatabase.tierOrder(it.metaTier) },
@@ -875,164 +967,162 @@ object PokemonEvaluator {
             )
         val pvpTop = pvpTarget != null
 
-        val pvpTierBest = pvpTarget?.let { "${it.league.label} ${tierLabel(it.metaTier!!)}" }.orEmpty()
-
         fun evolvedSuffix(stat: LeagueStat): String =
             if (stat.meta.speciesId != meta.speciesId) " (진화 후 ${stat.meta.ko})" else ""
 
-        val lowAttack = atk <= 5
-        val strongBulk = def >= 12 && sta >= 12
-        val pvpSpread = (lowAttack && def + sta >= 22) || (atk <= 8 && strongBulk)
-        val raidSpread = total >= 37 || (atk >= 13 && total >= 33)
-        val masterSpread = atk >= 13 && def >= 12 && sta >= 12
-
-        fun result(headline: String, reason: String, type: RecommendationType) = Evaluation(
+        fun result(
+            headline: String,
+            reason: String,
+            type: RecommendationType,
+            actionTag: String,
+            isTopPriorityRaid: Boolean = false
+        ) = Evaluation(
             atk = atk, def = def, sta = sta,
             ivTotal = total, ivPercent = percent,
             headline = headline, reason = reason, tierLine = tierLine,
             type = type, metaFound = true,
-            great = bestGreat, ultra = bestUltra, master = bestMaster,
+            great = great, ultra = ultra, master = master,
             candidates = candidates,
-            formLabel = meta.formLabel
+            formLabel = meta.formLabel,
+            isShadow = isShadow,
+            isPurified = isPurified,
+            isDynamax = isDynamax,
+            isGigantamax = isGigantamax,
+            actionTag = actionTag,
+            shadowAdvice = shadowAdvice,
+            legacyAdvice = legacyAdvice,
+            cpTrapWarning = cpTrapWarning,
+            isTopPriorityRaid = isTopPriorityRaid
         )
 
-        // 1) 100%
+        // 1) 100% 완벽 개체
         if (total == 45) {
             val reason = when {
                 raidTop || masterTop -> {
                     val parts = buildList {
                         if (raidTop) add("레이드 ${tierLabel(raidTier)}")
-                        if (masterTop) add("마스터리그 ${tierLabel(masterTier!!)}")
+                        if (masterTop) add("마스터 ${tierLabel(masterTier!!)}")
                     }.joinToString(" · ")
-                    "100% 개체! $parts${evolvedSuffix(bestMaster)} · 최우선 강화 추천!"
+                    "100% 완벽 개체! $parts${evolvedSuffix(master)}"
                 }
-                pvpTop -> "100% 개체! ${pvpTierBest}에서도 최상급이라 소중히 보관 추천!"
-                else -> "100% 개체값! 희소한 완벽 개체라 소중히 보관하세요."
+                pvpTop -> "100% 완벽 개체! 최우선 보관 추천"
+                else -> "희소한 100% 완벽 개체 · 무조건 보관"
             }
             return protectRare(
-                result(HEADLINE_PERFECT, reason, RecommendationType.PERFECT),
-                cfg, isShiny, hasBackground, meta, total, pctText
+                result(HEADLINE_PERFECT, reason, RecommendationType.PERFECT, "최우선 보관", isTopPriorityRaid = true),
+                cfg, isShiny, hasBackground, isPurified, isDynamax, isGigantamax, meta, total, pctText
             )
         }
 
-        // 2) Top PvP meta (Great/Ultra, including evolutions) + low attack / high bulk spread
-        if (pvpTop && pvpSpread && !(masterTop && masterSpread)) {
-            val target = pvpTarget!!
-            val rankPart = target.ivRank?.let {
-                "${target.league.label} 개체값 #${it.rank} (기준 #${cfg.maxPvpRank} 이내)"
-            } ?: "개체값 순위 정보 없음"
-            val reason = "$pvpTierBest · $rankPart · 저공고방체($atk/$def/$sta) 배틀용 개체!${evolvedSuffix(target)}"
+        // 2) 최우선 레이드/마스터 개체: 공격 15 + 96~100% (43~44/45)
+        if (atk == 15 && total >= 43) {
+            val tierText = buildList {
+                if (raidTop) add("레이드 ${tierLabel(raidTier)}")
+                if (masterTop) add("마스터 ${tierLabel(masterTier!!)}")
+            }.joinToString(" · ").ifEmpty { "레이드 ${tierLabel(raidTier)}" }
+            val reason = "$tierText · 공15 고효율($total/45 · $pctText) 최우선 육성!${evolvedSuffix(master)}"
             return protectRare(
-                result(HEADLINE_PVP, reason, RecommendationType.PVP),
-                cfg, isShiny, hasBackground, meta, total, pctText
+                result(HEADLINE_RAID_TOP, reason, RecommendationType.RAID_MASTER, "최우선 육성", isTopPriorityRaid = true),
+                cfg, isShiny, hasBackground, isPurified, isDynamax, isGigantamax, meta, total, pctText
             )
         }
 
-        // 3) Raid / Master League candidate (설정한 레이드·메타 티어 기준)
-        val tierOk = raidTop || masterTop
-        val raidOk = tierOk && (
-            (raidTop && raidSpread) ||
-                (raidTop && atk >= 13 && total >= 30) ||
-                (masterTop && masterSpread && total >= 33) ||
-                (highIv && total >= 33)
+        // 3) 배틀리그 정밀판정 통과 (슈퍼/하이퍼, 함정 제외, 저공격 우선)
+        if (pvpTop) {
+            val target = pvpTarget!!
+            val r = target.ivRank
+            val rankStr = r?.let {
+                val eff = String.format(Locale.US, "%.1f%%", it.percentOfBest)
+                "${target.league.label} #${it.rank} (효율 $eff)"
+            } ?: target.league.label
+            val spreadLabel = if (r?.isXlSpecies == true) "XL 고효율" else "저공고방체"
+            val reason = "${tierLabel(target.metaTier!!)} · $rankStr · $spreadLabel($atk/$def/$sta)${evolvedSuffix(target)}"
+            return protectRare(
+                result(HEADLINE_PVP, reason, RecommendationType.PVP, "배틀리그"),
+                cfg, isShiny, hasBackground, isPurified, isDynamax, isGigantamax, meta, total, pctText
             )
-        if (raidOk) {
+        }
+
+        // 4) 그림자 레이드 보정: 공격 +20% 효율이므로 낮은 개체값도 일반 고개체보다 우수
+        if (isShadow && raidTop && ((atk >= 12 && total >= 35) || total >= 37)) {
+            val reason = "그림자 공격 +20% · 레이드 ${tierLabel(raidTier)} ($atk/$def/$sta · $pctText)${evolvedSuffix(master)}"
+            return protectRare(
+                result(HEADLINE_SHADOW_RAID, reason, RecommendationType.RAID_MASTER, "그림자 육성"),
+                cfg, isShiny, hasBackground, isPurified, isDynamax, isGigantamax, meta, total, pctText
+            )
+        }
+
+        // 5) 일반 레이드/마스터 보관 (기본 91%+, 89% 이하 일반 개체 박사행)
+        val tierOk = raidTop || masterTop
+        val normalHighKeep = tierOk && highIv && total >= 41 && (atk >= 13 || total >= 42)
+        if (normalHighKeep) {
             val parts = buildList {
                 if (raidTop) add("레이드 ${tierLabel(raidTier)}")
-                if (masterTop) add("마스터리그 ${tierLabel(masterTier!!)}")
+                if (masterTop) add("마스터 ${tierLabel(masterTier!!)}")
             }.joinToString(" · ")
-            val tail = when {
-                atk >= 13 && total >= 37 -> "공${atk} 고개체라 강화 추천!${evolvedSuffix(bestMaster)}"
-                atk >= 10 -> "공${atk} 준수한 개체라 레이드 딜러로 추천!${evolvedSuffix(bestMaster)}"
-                else -> "개체값 $total/45로 충분히 활용 가능!"
-            }
+            val reason = "$parts · 공$atk ($total/45 · $pctText) 예비 육성/보관${evolvedSuffix(master)}"
             return protectRare(
-                result(HEADLINE_RAID, "$parts · $tail", RecommendationType.RAID_MASTER),
-                cfg, isShiny, hasBackground, meta, total, pctText
+                result(HEADLINE_RAID, reason, RecommendationType.RAID_MASTER, "보관 추천"),
+                cfg, isShiny, hasBackground, isPurified, isDynamax, isGigantamax, meta, total, pctText
             )
         }
 
-        // 4) 기준보다 낮은 티어지만 고개체면 서브 딜러로 남겨 둘 만하다고 알려 준다.
-        //    (사용자가 기준을 A/S로 올렸을 때 B티어 고개체를 완전히 버리지 않도록)
-        val stricterRaid = EvaluatorConfig.tierRank(cfg.minRaidTier) < PokemonDatabase.tierOrder("B") &&
-            cfg.minRaidTier != EvaluatorSettings.TIER_ALL
-        val stricterPvp = EvaluatorConfig.tierRank(cfg.minPvpMetaTier) < PokemonDatabase.tierOrder("B") &&
-            cfg.minPvpMetaTier != EvaluatorSettings.TIER_ALL
-        val decentRaid = stricterRaid && raidTier == "B" && highIv
-        val decentMaster = stricterPvp && masterTier == "B" && masterSpread && highIv
-        if (decentRaid || decentMaster) {
-            val reason = if (decentRaid) {
-                "레이드 B티어 · 고개체($total/45)라 서브 딜러로 활용 가능! (레이드 기준 ${thresholdTierLabel(cfg.minRaidTier)})"
-            } else {
-                "마스터리그 B티어 · 고개체($atk/$def/$sta)로 활용 가능! (배틀 기준 ${thresholdTierLabel(cfg.minPvpMetaTier)})"
-            }
-            return protectRare(
-                result(HEADLINE_RAID, reason, RecommendationType.RAID_MASTER),
-                cfg, isShiny, hasBackground, meta, total, pctText
-            )
-        }
-
-        val thresholdLine = "기준: 고개체 ${cfg.minHighIvPercent}% · 레이드 ${thresholdTierLabel(cfg.minRaidTier)} · " +
-            "배틀 ${thresholdTierLabel(cfg.minPvpMetaTier)}/개체값 #${cfg.maxPvpRank}"
-        val reason = if (highIv) {
-            "개체값 $total/45($pctText) · $thresholdLine 에 못 미쳐 교환·사탕 정리 추천"
-        } else {
-            "개체값 $total/45($pctText) · 고개체 기준(${cfg.minHighIvPercent}%) 미만이라 교환·사탕 정리 추천"
+        // 6) 박사행 / 교환
+        val reason = when {
+            cpTrapWarning != null -> "CP 상한 함정 개체 ($atk/$def/$sta · $pctText) · 정리 권장"
+            total <= 40 -> "$pctText ($total/45) · 89% 이하 일반 개체 · 박사행/교환 추천"
+            highIv && !tierOk -> "$pctText ($total/45) · 레이드/배틀 티어 기준 미달 · 정리 추천"
+            else -> "$pctText ($total/45) · 공15·고개체 기준(${cfg.minHighIvPercent}%) 미달"
         }
         return protectRare(
-            result(HEADLINE_TRANSFER, reason, RecommendationType.TRANSFER),
-            cfg, isShiny, hasBackground, meta, total, pctText
+            result(HEADLINE_TRANSFER, reason, RecommendationType.TRANSFER, "박사행"),
+            cfg, isShiny, hasBackground, isPurified, isDynamax, isGigantamax, meta, total, pctText
         )
     }
 
     private fun evaluateUnknown(
         atk: Int, def: Int, sta: Int, total: Int, percent: Double, pctText: String, cfg: EvaluatorConfig
     ): Evaluation {
-        fun result(headline: String, reason: String, type: RecommendationType) = Evaluation(
-            atk = atk, def = def, sta = sta,
-            ivTotal = total, ivPercent = percent,
-            headline = headline, reason = reason, tierLine = null,
-            type = type, metaFound = false
-        )
+        fun result(headline: String, reason: String, type: RecommendationType, tag: String, top: Boolean = false) =
+            Evaluation(
+                atk = atk, def = def, sta = sta,
+                ivTotal = total, ivPercent = percent,
+                headline = headline, reason = reason, tierLine = null,
+                type = type, metaFound = false, actionTag = tag, isTopPriorityRaid = top
+            )
         val highIv = cfg.isHighIv(percent / 100.0)
-        val lowAttack = atk <= 5
-        val strongBulk = def >= 12 && sta >= 12
-        val pvpSpread = (lowAttack && def + sta >= 22) || (atk <= 8 && strongBulk)
-        val raidSpread = total >= 37 || (atk >= 13 && total >= 33)
         if (total == 45) {
-            return result(HEADLINE_PERFECT, "100% 개체값! 희소한 완벽 개체라 소중히 보관하세요.", RecommendationType.PERFECT)
+            return result(HEADLINE_PERFECT, "희소한 100% 완벽 개체 · 무조건 보관", RecommendationType.PERFECT, "최우선 보관", true)
         }
-        if (lowAttack && def + sta >= 22 && total >= 24) {
-            return result(HEADLINE_PVP, "저공고방체($atk/$def/$sta) · 슈퍼·하이퍼리그 배틀용 후보!", RecommendationType.PVP)
+        if (atk == 15 && total >= 43) {
+            return result(HEADLINE_RAID_TOP, "공15 · $pctText 최우선 육성 구간", RecommendationType.RAID_MASTER, "최우선 육성", true)
         }
-        if (raidSpread && highIv) {
-            val reason = if (atk >= 13) {
-                "고개체($total/45) · 공${atk}로 레이드·마스터리그에서 활약 가능!"
-            } else {
-                "고개체($total/45) · 레이드·마스터리그용으로 준수!"
-            }
-            return result(HEADLINE_RAID, reason, RecommendationType.RAID_MASTER)
+        if (atk <= 5 && def + sta >= 22 && total >= 24) {
+            return result(HEADLINE_PVP, "저공고방체($atk/$def/$sta) · 배틀리그 후보", RecommendationType.PVP, "배틀리그")
         }
-        if (pvpSpread) {
-            return result(HEADLINE_PVP, "저공고방체($atk/$def/$sta) · 슈퍼·하이퍼리그 배틀용 후보!", RecommendationType.PVP)
+        if (highIv && total >= 41 && (atk >= 13 || total >= 42)) {
+            return result(HEADLINE_RAID, "고개체($total/45 · $pctText) · 보관 추천", RecommendationType.RAID_MASTER, "보관 추천")
         }
-        val reason = if (highIv) {
-            "개체값 $total/45($pctText) · 레이드 주력으로는 아쉬워 교환·사탕 추천"
+        val reason = if (total <= 40) {
+            "$pctText ($total/45) · 89% 이하 일반 개체 · 박사행/교환 추천"
         } else {
-            "개체값 $total/45($pctText) · 고개체 기준(${cfg.minHighIvPercent}%) 미만이라 사탕·교환 추천"
+            "$pctText ($total/45) · 기준(${cfg.minHighIvPercent}%) 미달"
         }
-        return result(HEADLINE_TRANSFER, reason, RecommendationType.TRANSFER)
+        return result(HEADLINE_TRANSFER, reason, RecommendationType.TRANSFER, "박사행")
     }
 
     /**
-     * 이로치·특별배경 보호: 보호 설정이 켜져 있으면 박사행/교환 추천을
-     * "✨ 이로치 / 배경 보관 추천"으로 바꾼다.
+     * 특수개체 예외 보호: 거다이맥스 / 다이맥스 / 스페셜 배경 / 이로치.
+     * 보호 설정이 ON이고 판정이 박사행이면 보관/소장/교환으로 전환한다.
      */
     private fun protectRare(
         eval: Evaluation,
         cfg: EvaluatorConfig,
         isShiny: Boolean,
         hasBackground: Boolean,
+        isPurified: Boolean,
+        isDynamax: Boolean,
+        isGigantamax: Boolean,
         meta: PokemonMeta?,
         total: Int,
         pctText: String
@@ -1040,23 +1130,40 @@ object PokemonEvaluator {
         val flagged = eval.copy(
             isShiny = isShiny,
             hasBackground = hasBackground,
+            isPurified = isPurified,
+            isDynamax = isDynamax,
+            isGigantamax = isGigantamax,
             formLabel = eval.formLabel ?: meta?.formLabel
         )
         if (!cfg.protectShinyAndBackground) return flagged
-        if (!(isShiny || hasBackground)) return flagged
+        val hasSpecial = isShiny || hasBackground || isDynamax || isGigantamax
+        if (!hasSpecial) return flagged
         if (flagged.type != RecommendationType.TRANSFER) return flagged
-        val tag = buildString {
-            if (isShiny) append("✨ 이로치")
-            if (hasBackground) {
-                if (isNotEmpty()) append(" · ")
-                append("🖼️ 특별배경")
-            }
+
+        val tags = buildList {
+            if (isGigantamax) add("🔥 거다이맥스")
+            else if (isDynamax) add("⚡ 다이맥스")
+            if (hasBackground) add("🖼️ 스페셜 배경")
+            if (isShiny) add("✨ 이로치")
+        }.joinToString(" · ")
+
+        val actionTag = when {
+            isGigantamax || hasBackground -> "소장/보관"
+            isShiny -> "보관/교환"
+            else -> "보관 추천"
         }
-        val reason = "$tag 보호 중! 개체값 $total/45($pctText) · 박사행 대신 보관 추천 (${flagged.reason})"
+        val headline = when {
+            isGigantamax -> "🔥 거다이맥스 보관 추천"
+            isDynamax -> "⚡ 다이맥스 보관 추천"
+            hasBackground -> "🖼️ 스페셜 배경 소장 추천"
+            else -> "✨ 이로치 보관 / 교환 추천"
+        }
+        val reason = "$tags 보호 중 · 개체값 $total/45 ($pctText) · 박사행 대신 $actionTag"
         return flagged.copy(
-            headline = HEADLINE_SHINY_KEEP,
+            headline = headline,
             reason = reason,
-            type = RecommendationType.SHINY_BACKGROUND
+            type = RecommendationType.SHINY_BACKGROUND,
+            actionTag = actionTag
         )
     }
 }
