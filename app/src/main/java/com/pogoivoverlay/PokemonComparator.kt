@@ -220,7 +220,7 @@ object PokemonComparator {
             val pair = assigned[e.id] ?: run {
                 val reason = when {
                     e.greatCpTrap || e.ultraCpTrap -> "CP 상한 함정 · 상위 개체 보유로 박사행 추천"
-                    leaderDesc != null && bestRaid != null && bestRaid.id != e.id ->
+                    leaderDesc != null && bestRaid.id != e.id ->
                         "$leaderDesc 보다 하위 호환 · 박사행 추천"
                     e.ivTotal <= 40 ->
                         "${e.ivPercentText} (89% 이하 일반 개체) · 박사행 추천"

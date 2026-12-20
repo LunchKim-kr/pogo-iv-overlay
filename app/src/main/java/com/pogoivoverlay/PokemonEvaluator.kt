@@ -1069,6 +1069,7 @@ object PokemonEvaluator {
 
         // 6) 박사행 / 교환
         val reason = when {
+            cpTrapWarning != null && total <= 40 -> "$pctText ($total/45) · 89% 이하 일반 개체 (CP 상한 함정) · 박사행/교환 추천"
             cpTrapWarning != null -> "CP 상한 함정 개체 ($atk/$def/$sta · $pctText) · 정리 권장"
             total <= 40 -> "$pctText ($total/45) · 89% 이하 일반 개체 · 박사행/교환 추천"
             highIv && !tierOk -> "$pctText ($total/45) · 레이드/배틀 티어 기준 미달 · 정리 추천"
