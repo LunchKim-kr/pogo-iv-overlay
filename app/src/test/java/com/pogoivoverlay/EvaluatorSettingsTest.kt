@@ -112,7 +112,8 @@ class EvaluatorSettingsTest {
         val text = EvaluatorSettings.describe(EvaluatorConfig())
         assertTrue(text.contains("91%"))
         assertTrue(text.contains("97.0%"))
-        assertTrue(text.contains("거다이"))
+        assertTrue(text.contains("반짝"))
+        assertTrue(text.contains("맥스"))
 
         assertEquals(
             "기준: 91%+ · 배틀 B/#100 · 레이드 B",

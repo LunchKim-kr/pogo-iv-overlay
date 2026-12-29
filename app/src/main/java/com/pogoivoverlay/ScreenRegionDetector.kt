@@ -81,16 +81,17 @@ object ScreenRegionDetector {
     private fun green(c: Int): Int = (c shr 8) and 0xFF
     private fun blue(c: Int): Int = c and 0xFF
 
-    private fun isUniformDividerLine(
+    /** 0 = 분할선 아님, 1 = 밝은/회색 단색선, 2 = 어두운 분할선. */
+    private fun classifyDividerLine(
         pixels: IntArray,
         stride: Int,
         startPos: Int,
         endPos: Int,
         fixedCoord: Int,
         vertical: Boolean
-    ): Boolean {
+    ): Int {
         val len = endPos - startPos
-        if (len < 24) return false
+        if (len < 24) return 0
         val samples = 36
         var darkCount = 0
         var refCount = 0
@@ -112,10 +113,10 @@ object ScreenRegionDetector {
             actual++
             if (maxOf(r, g, b) <= 48) darkCount++
         }
-        if (actual == 0) return false
-        if (darkCount >= actual * 0.85) return true
+        if (actual == 0) return 0
+        if (darkCount >= actual * 0.85) return 2
 
-        // 밝은/회색 단색 분할선(One UI 라이트 모드 등)도 감지: 중앙값 색상 기준 편차 ≤ 18이 88% 이상
+        // 밝은/회색 단색 분할선(One UI 라이트 모드 등)도 감지: 중앙값 색상 기준 편차 ≤ 18이 92% 이상
         val sr = rs.copyOf(actual).also { it.sort() }
         val sg = gs.copyOf(actual).also { it.sort() }
         val sb = bs.copyOf(actual).also { it.sort() }
@@ -127,8 +128,7 @@ object ScreenRegionDetector {
                 refCount++
             }
         }
-        // 너무 단색인 일반 하늘 배경을 분할선으로 오인하지 않도록 양쪽 밝기/색상 경계 검사를 호출부에서 병행한다.
-        return refCount >= actual * 0.92
+        return if (refCount >= actual * 0.92) 1 else 0
     }
 
     private fun lineDiffFromNeighbors(
@@ -179,11 +179,12 @@ object ScreenRegionDetector {
 
         var c = scanFrom
         while (c <= scanTo) {
-            if (isUniformDividerLine(pixels, stride, crossStart, crossEnd, c, vertical)) {
+            val kind = classifyDividerLine(pixels, stride, crossStart, crossEnd, c, vertical)
+            if (kind > 0) {
                 val start = c
                 while (c + 1 <= scanTo &&
                     c + 1 - start < maxThickness &&
-                    isUniformDividerLine(pixels, stride, crossStart, crossEnd, c + 1, vertical)
+                    classifyDividerLine(pixels, stride, crossStart, crossEnd, c + 1, vertical) == kind
                 ) {
                     c++
                 }
@@ -193,11 +194,11 @@ object ScreenRegionDetector {
                     val mid = (start + end) / 2
                     val leftDiff = lineDiffFromNeighbors(pixels, stride, crossStart, crossEnd, mid, -probeOffset, vertical)
                     val rightDiff = lineDiffFromNeighbors(pixels, stride, crossStart, crossEnd, mid, probeOffset, vertical)
-                    // 단색 배경이 아니라 양쪽 창과 색 차이가 뚜렷한 분할선만 인정
                     val edgeScore = minOf(leftDiff, rightDiff)
-                    if (edgeScore >= 32.0 || (leftDiff + rightDiff) >= 95.0) {
+                    if (edgeScore >= 24.0) {
                         val centerBonus = 1.0 - (abs(mid - (mainStart + mainLen / 2.0)) / mainLen)
-                        val score = (leftDiff + rightDiff) + centerBonus * 40.0
+                        val darkBonus = if (kind == 2) 80.0 else 0.0
+                        val score = edgeScore * 2.0 + (leftDiff + rightDiff) * 0.5 + darkBonus + centerBonus * 40.0
                         if (score > bestScore) {
                             bestScore = score
                             bestCenter = mid
