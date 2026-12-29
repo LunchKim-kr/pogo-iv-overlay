@@ -161,6 +161,14 @@ class HistoryRepositoryTest {
             val roundTrip = HistoryRepository.parseJson(HistoryRepository.toJson(HistoryRepository.all()))
             assertTrue(roundTrip.first().isDynamax)
             assertEquals("FAMILY_DRATINI", roundTrip.first().familyKey)
+
+            val luckyOld = sampleEntry(3L, "미뇽", 50.0).copy(isLucky = true, catchYear = 2018, isOldCatch = true)
+            val parsedLucky = HistoryRepository.parseJson(HistoryRepository.toJson(listOf(luckyOld))).first()
+            assertTrue(parsedLucky.isLucky)
+            assertEquals(2018, parsedLucky.catchYear)
+            assertTrue(parsedLucky.isOldCatch)
+            assertTrue(parsedLucky.tagLine!!.contains("🌟 반짝"))
+            assertTrue(parsedLucky.tagLine!!.contains("2018년"))
         } finally {
             tmp.delete()
         }

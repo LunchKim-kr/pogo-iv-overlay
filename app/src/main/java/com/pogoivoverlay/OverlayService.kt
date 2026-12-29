@@ -48,6 +48,7 @@ import com.pogoivoverlay.databinding.ItemPickerNameBinding
 import com.pogoivoverlay.databinding.ViewNamePickerBinding
 import com.pogoivoverlay.databinding.ViewOverlayButtonBinding
 import com.pogoivoverlay.databinding.ViewOverlayCardBinding
+import com.pogoivoverlay.databinding.ViewRegionSelectorBinding
 import com.pogoivoverlay.databinding.ViewSavedBannerBinding
 import com.pogoivoverlay.databinding.ViewShowcaseInputBinding
 import java.util.Locale
@@ -83,6 +84,11 @@ class OverlayService : Service() {
     private var shownBannerKey: String? = null
     private var dismissedBannerEntryId: Long? = null
     private var autoWatchRunnable: Runnable? = null
+
+    private var regionBinding: ViewRegionSelectorBinding? = null
+    private var regionParams: WindowManager.LayoutParams? = null
+    private var lastAutoPaneRect: ScreenRegionDetector.PaneRect? = null
+    private var curUsedSplitMode = false
 
     private var mediaProjection: MediaProjection? = null
     private var projectionCallback: MediaProjection.Callback? = null
@@ -121,6 +127,11 @@ class OverlayService : Service() {
     private var curIsPurified = false
     private var curIsDynamax = false
     private var curIsGigantamax = false
+    private var curIsLucky = false
+    private var curLuckyAuto = false
+    private var curLuckyFromVisual = false
+    private var curCatchYear: Int? = null
+    private var curIsOldCatch = false
     private var curHeightM: Double? = null
     private var curWeightKg: Double? = null
     private var curSizeTag: String? = null
@@ -167,6 +178,13 @@ class OverlayService : Service() {
                     dismissedBannerEntryId = null
                 } else if (isRunning) {
                     scheduleAutoWatch()
+                }
+                return START_NOT_STICKY
+            }
+
+            ACTION_OPEN_REGION_SELECTOR -> {
+                if (Settings.canDrawOverlays(this)) {
+                    openRegionSelector()
                 }
                 return START_NOT_STICKY
             }
@@ -540,6 +558,8 @@ class OverlayService : Service() {
         binding.btnStaMinus.setOnClickListener { adjustStat(2, -1) }
         binding.btnStaPlus.setOnClickListener { adjustStat(2, +1) }
         binding.chipShiny.setOnClickListener { toggleShiny() }
+        binding.chipLucky.setOnClickListener { toggleLucky() }
+        binding.chipOldCatch.setOnClickListener { toggleOldCatch() }
         binding.chipBackground.setOnClickListener { toggleBackground() }
         binding.chipDynamax.setOnClickListener { toggleDynamax() }
         binding.chipGigantamax.setOnClickListener { toggleGigantamax() }
@@ -615,7 +635,8 @@ class OverlayService : Service() {
             pvpLeagueShort = bestPvpRank.second,
             isShiny = curIsShiny,
             isShadow = (meta?.shadow == true && !curIsPurified),
-            isGigantamax = curIsGigantamax
+            isGigantamax = curIsGigantamax,
+            isLucky = curIsLucky
         )
         try {
             val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
@@ -646,6 +667,23 @@ class OverlayService : Service() {
         val eval = updateCardUi()
         updateCurrentHistory(eval)
         toast(getString(if (curIsShiny) R.string.toast_shiny_on else R.string.toast_shiny_off))
+    }
+
+    private fun toggleLucky() {
+        curIsLucky = !curIsLucky
+        curLuckyAuto = false
+        curLuckyFromVisual = false
+        val eval = updateCardUi()
+        updateCurrentHistory(eval)
+        toast(getString(if (curIsLucky) R.string.toast_lucky_on else R.string.toast_lucky_off))
+    }
+
+    private fun toggleOldCatch() {
+        curIsOldCatch = !curIsOldCatch
+        if (!curIsOldCatch) curCatchYear = null
+        val eval = updateCardUi()
+        updateCurrentHistory(eval)
+        toast(getString(if (curIsOldCatch) R.string.toast_old_catch_on else R.string.toast_old_catch_off))
     }
 
     private fun toggleBackground() {
@@ -1053,6 +1091,140 @@ class OverlayService : Service() {
         uiPrefs().edit().putInt(KEY_BANNER_X, x).putInt(KEY_BANNER_Y, y).apply()
     }
 
+    private fun loadCustomScanRect(): ScreenRegionDetector.NormalizedRect? =
+        ScreenRegionDetector.NormalizedRect.parse(uiPrefs().getString(KEY_SCAN_REGION, null))
+
+    private fun saveCustomScanRect(rect: ScreenRegionDetector.NormalizedRect?) {
+        val edit = uiPrefs().edit()
+        if (rect == null || rect.isFullScreen()) {
+            edit.remove(KEY_SCAN_REGION)
+        } else {
+            edit.putString(KEY_SCAN_REGION, rect.serialize())
+        }
+        edit.apply()
+        lastAutoPaneRect = null
+    }
+
+    private fun openRegionSelector() {
+        if (regionBinding != null) return
+        closePicker()
+        closeShowcaseInput()
+        hideSavedBanner()
+        val binding = try {
+            ViewRegionSelectorBinding.inflate(LayoutInflater.from(this))
+        } catch (_: Throwable) {
+            return
+        }
+        val size = screenSize()
+        val initial = loadCustomScanRect() ?: ScreenRegionDetector.NormalizedRect.LEFT_HALF
+        val rectPx = initial.toPaneRect(size.x, size.y)
+        val params = WindowManager.LayoutParams(
+            rectPx.width.coerceAtLeast(dp(140)),
+            rectPx.height.coerceAtLeast(dp(180)),
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = rectPx.left.coerceIn(0, (size.x - dp(140)).coerceAtLeast(0))
+            y = rectPx.top.coerceIn(0, (size.y - dp(180)).coerceAtLeast(0))
+        }
+
+        fun applyPreset(norm: ScreenRegionDetector.NormalizedRect) {
+            val s = screenSize()
+            val pr = norm.toPaneRect(s.x, s.y)
+            params.x = pr.left
+            params.y = pr.top
+            params.width = pr.width.coerceAtLeast(dp(120))
+            params.height = pr.height.coerceAtLeast(dp(140))
+            try {
+                windowManager.updateViewLayout(binding.root, params)
+            } catch (_: Throwable) {
+            }
+        }
+
+        binding.btnPresetAuto.setOnClickListener {
+            saveCustomScanRect(null)
+            closeRegionSelector()
+            toast(getString(R.string.toast_region_auto))
+        }
+        binding.btnPresetLeft.setOnClickListener { applyPreset(ScreenRegionDetector.NormalizedRect.LEFT_HALF) }
+        binding.btnPresetRight.setOnClickListener { applyPreset(ScreenRegionDetector.NormalizedRect.RIGHT_HALF) }
+        binding.btnPresetTopLeft.setOnClickListener { applyPreset(ScreenRegionDetector.NormalizedRect.TOP_LEFT) }
+        binding.btnPresetTopRight.setOnClickListener { applyPreset(ScreenRegionDetector.NormalizedRect.TOP_RIGHT) }
+        binding.btnPresetBottomLeft.setOnClickListener { applyPreset(ScreenRegionDetector.NormalizedRect.BOTTOM_LEFT) }
+        binding.btnPresetBottomRight.setOnClickListener { applyPreset(ScreenRegionDetector.NormalizedRect.BOTTOM_RIGHT) }
+        binding.btnPresetFull.setOnClickListener { applyPreset(ScreenRegionDetector.NormalizedRect.FULL) }
+
+        binding.btnRegionCancel.setOnClickListener { closeRegionSelector() }
+        binding.btnRegionApply.setOnClickListener {
+            val s = screenSize()
+            val norm = ScreenRegionDetector.NormalizedRect(
+                left = params.x.toFloat() / s.x.coerceAtLeast(1),
+                top = params.y.toFloat() / s.y.coerceAtLeast(1),
+                right = (params.x + params.width).toFloat() / s.x.coerceAtLeast(1),
+                bottom = (params.y + params.height).toFloat() / s.y.coerceAtLeast(1)
+            ).clamped()
+            saveCustomScanRect(if (norm.isFullScreen()) null else norm)
+            closeRegionSelector()
+            toast(getString(R.string.toast_region_saved))
+        }
+
+        makeDraggable(
+            touchView = binding.regionHeader,
+            targetView = binding.root,
+            params = params,
+            onTap = null
+        )
+
+        // 우하단 리사이즈 핸들
+        var startW = 0
+        var startH = 0
+        var downX = 0f
+        var downY = 0f
+        binding.handleResize.setOnTouchListener { _, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    startW = params.width
+                    startH = params.height
+                    downX = event.rawX
+                    downY = event.rawY
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val s = screenSize()
+                    val nw = (startW + (event.rawX - downX).toInt()).coerceIn(dp(140), (s.x - params.x).coerceAtLeast(dp(140)))
+                    val nh = (startH + (event.rawY - downY).toInt()).coerceIn(dp(160), (s.y - params.y).coerceAtLeast(dp(160)))
+                    params.width = nw
+                    params.height = nh
+                    try {
+                        windowManager.updateViewLayout(binding.root, params)
+                    } catch (_: Throwable) {
+                    }
+                    true
+                }
+                else -> false
+            }
+        }
+
+        try {
+            windowManager.addView(binding.root, params)
+            regionBinding = binding
+            regionParams = params
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun closeRegionSelector() {
+        val binding = regionBinding ?: return
+        regionBinding = null
+        regionParams = null
+        try {
+            windowManager.removeView(binding.root)
+        } catch (_: Throwable) {
+        }
+    }
+
     private fun ensureBanner(): ViewSavedBannerBinding? {
         bannerBinding?.let { return it }
         val binding = try {
@@ -1161,7 +1333,7 @@ class OverlayService : Service() {
             scheduleAutoWatch()
             return
         }
-        if (pendingCapture.get() || cardBinding != null || pickerBinding != null || showcaseBinding != null) {
+        if (pendingCapture.get() || cardBinding != null || pickerBinding != null || showcaseBinding != null || regionBinding != null) {
             scheduleAutoWatch()
             return
         }
@@ -1201,12 +1373,19 @@ class OverlayService : Service() {
             return
         }
         val candidateCps = entries.mapNotNull { it.cp }.toSet()
-        val identity = try {
-            analyzer?.quickScanIdentity(bitmap, candidateCps)
+        val scanPair = try {
+            analyzer?.quickScanIdentityWithSplitSupport(
+                fullBitmap = bitmap,
+                candidateCps = candidateCps,
+                customRect = loadCustomScanRect(),
+                lastPaneRect = lastAutoPaneRect
+            )
         } catch (_: Throwable) {
             null
         }
         if (!bitmap.isRecycled) bitmap.recycle()
+        val identity = scanPair?.first
+        if (scanPair?.second != null) lastAutoPaneRect = scanPair.second
 
         val match = identity?.let {
             PokemonComparator.matchSavedSpecimen(entries, it.cp, it.meta, EvaluatorSettings.current())
@@ -1310,8 +1489,15 @@ class OverlayService : Service() {
             return
         }
 
+        val fabCenterX = fabParams?.let { it.x + dp(30) }
+        val fabCenterY = fabParams?.let { it.y + dp(30) }
         val analysis: IvAnalyzer.Analysis? = try {
-            analyzer?.analyze(bitmap)
+            analyzer?.analyzeWithSplitSupport(
+                fullBitmap = bitmap,
+                customRect = loadCustomScanRect(),
+                fabCenterX = fabCenterX,
+                fabCenterY = fabCenterY
+            )
         } catch (_: Throwable) {
             null
         }
@@ -1386,6 +1572,13 @@ class OverlayService : Service() {
         curIsPurified = analysis.isPurified
         curIsDynamax = analysis.isDynamax
         curIsGigantamax = analysis.isGigantamax
+        curIsLucky = analysis.isLucky
+        curLuckyAuto = analysis.isLucky
+        curLuckyFromVisual = analysis.luckyFromVisual
+        curCatchYear = analysis.catchYear
+        curIsOldCatch = analysis.isOldCatch
+        curUsedSplitMode = analysis.detectedPaneRect != null
+        if (analysis.detectedPaneRect != null) lastAutoPaneRect = analysis.detectedPaneRect
         curHeightM = analysis.heightM
         curWeightKg = analysis.weightKg
         curSizeTag = analysis.sizeTag
@@ -1413,7 +1606,10 @@ class OverlayService : Service() {
             showcaseScore = if (showcase?.complete == true) showcase.roundedTotal else null,
             isPurified = curIsPurified,
             isDynamax = curIsDynamax,
-            isGigantamax = curIsGigantamax
+            isGigantamax = curIsGigantamax,
+            isLucky = curIsLucky,
+            catchYear = curCatchYear,
+            isOldCatch = curIsOldCatch
         )
         val (saved, merged) = HistoryRepository.addOrMerge(entry)
         curHistoryId = saved.id
@@ -1482,7 +1678,10 @@ class OverlayService : Service() {
             showcaseScore = if (showcase?.complete == true) showcase.roundedTotal else null,
             isPurified = curIsPurified,
             isDynamax = curIsDynamax,
-            isGigantamax = curIsGigantamax
+            isGigantamax = curIsGigantamax,
+            isLucky = curIsLucky,
+            catchYear = curCatchYear,
+            isOldCatch = curIsOldCatch
         )
         if (!HistoryRepository.update(entry)) {
             HistoryRepository.add(entry)
@@ -1529,9 +1728,14 @@ class OverlayService : Service() {
             hasBackground = curHasBackground,
             isPurified = curIsPurified,
             isDynamax = curIsDynamax,
-            isGigantamax = curIsGigantamax
+            isGigantamax = curIsGigantamax,
+            isLucky = curIsLucky,
+            catchYear = curCatchYear,
+            isOldCatch = curIsOldCatch
         )
         curLastEval = eval
+
+        binding.tvSplitBadge.visibility = if (curUsedSplitMode) View.VISIBLE else View.GONE
 
         binding.tvName.text = curMeta?.displayName ?: getString(R.string.card_name_unknown)
         binding.tvCp.text = curCp?.let { "CP $it" } ?: getString(R.string.card_cp_unknown)
@@ -1631,19 +1835,19 @@ class OverlayService : Service() {
             val gLv = eval.great?.ivRank?.level
             val uLv = eval.ultra?.ivRank?.level
             if (gLv != null && gLv > curLv) {
-                val c = PowerUpCalculator.costBetween(curLv, gLv, isShadow, curIsPurified)
+                val c = PowerUpCalculator.costBetween(curLv, gLv, isShadow, curIsPurified, curIsLucky)
                 parts.add("슈퍼(Lv${formatLevel(gLv)}): ${PowerUpCalculator.formatCostCompact(c)}")
             }
             if (uLv != null && uLv > curLv && parts.isEmpty()) {
-                val c = PowerUpCalculator.costBetween(curLv, uLv, isShadow, curIsPurified)
+                val c = PowerUpCalculator.costBetween(curLv, uLv, isShadow, curIsPurified, curIsLucky)
                 parts.add("하이퍼(Lv${formatLevel(uLv)}): ${PowerUpCalculator.formatCostCompact(c)}")
             }
         }
         if (parts.isEmpty() && curLv < 40.0) {
-            val c40 = PowerUpCalculator.costBetween(curLv, 40.0, isShadow, curIsPurified)
+            val c40 = PowerUpCalculator.costBetween(curLv, 40.0, isShadow, curIsPurified, curIsLucky)
             parts.add("Lv40까지: ${PowerUpCalculator.formatCostCompact(c40)}")
         } else if (parts.isEmpty() && curLv < 50.0) {
-            val c50 = PowerUpCalculator.costBetween(curLv, 50.0, isShadow, curIsPurified)
+            val c50 = PowerUpCalculator.costBetween(curLv, 50.0, isShadow, curIsPurified, curIsLucky)
             parts.add("Lv50까지: ${PowerUpCalculator.formatCostCompact(c50)}")
         }
         return if (parts.isEmpty()) null else "⚡ Lv${formatLevel(curLv)} · ${parts.joinToString(" | ")}"
@@ -1661,6 +1865,9 @@ class OverlayService : Service() {
         }
         if (curIsShiny && curShinyAuto && curShinyFromColor) {
             notes.add(getString(R.string.card_shiny_color))
+        }
+        if (curIsLucky && curLuckyAuto && curLuckyFromVisual) {
+            notes.add(getString(R.string.card_lucky_visual))
         }
         if (curMergedIntoExisting) {
             notes.add(getString(R.string.card_merged_duplicate))
@@ -1687,6 +1894,13 @@ class OverlayService : Service() {
     private fun refreshFlagChips() {
         val binding = cardBinding ?: return
         styleChip(binding.chipShiny, getString(if (curIsShiny) R.string.chip_shiny_on else R.string.chip_shiny_off), curIsShiny)
+        styleChip(binding.chipLucky, getString(if (curIsLucky) R.string.chip_lucky_on else R.string.chip_lucky_off), curIsLucky)
+        val oldLabel = if (curIsOldCatch) {
+            curCatchYear?.let { "📅 ${it}년 ✓" } ?: getString(R.string.chip_old_catch_on)
+        } else {
+            "📅 ~${EvaluatorSettings.current().oldCatchMaxYear}"
+        }
+        styleChip(binding.chipOldCatch, oldLabel, curIsOldCatch)
         styleChip(binding.chipBackground, getString(if (curHasBackground) R.string.chip_background_on else R.string.chip_background_off), curHasBackground)
         styleChip(binding.chipDynamax, getString(if (curIsDynamax) R.string.chip_dynamax_on else R.string.chip_dynamax_off), curIsDynamax)
         styleChip(binding.chipGigantamax, getString(if (curIsGigantamax) R.string.chip_gigantamax_on else R.string.chip_gigantamax_off), curIsGigantamax)
@@ -1799,6 +2013,7 @@ class OverlayService : Service() {
         captureTimeout = null
         closePicker()
         closeShowcaseInput()
+        closeRegionSelector()
         releaseProjection(stopProjection = true)
         fabBinding?.let {
             try {
@@ -1843,6 +2058,7 @@ class OverlayService : Service() {
         const val ACTION_STOP = "com.pogoivoverlay.action.STOP_OVERLAY"
         const val ACTION_RESET_POSITIONS = "com.pogoivoverlay.action.RESET_POSITIONS"
         const val ACTION_SYNC_SETTINGS = "com.pogoivoverlay.action.SYNC_SETTINGS"
+        const val ACTION_OPEN_REGION_SELECTOR = "com.pogoivoverlay.action.OPEN_REGION_SELECTOR"
         const val EXTRA_RESULT_CODE = "extra_result_code"
         const val EXTRA_RESULT_DATA = "extra_result_data"
 
@@ -1853,6 +2069,7 @@ class OverlayService : Service() {
         private const val KEY_CARD_Y = "card_y"
         private const val KEY_BANNER_X = "banner_x"
         private const val KEY_BANNER_Y = "banner_y"
+        private const val KEY_SCAN_REGION = "scan_region"
         private const val AUTO_WATCH_INTERVAL_MS = 1200L
 
         private const val CHANNEL_ID = "pogo_iv_overlay_channel"

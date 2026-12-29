@@ -125,14 +125,14 @@ object BarDetector {
     // ------------------------------------------------- primary: white card UI
 
     private fun detectWhiteCardBars(pixels: IntArray, width: Int, height: Int): Result? {
-        val scanYMin = (height * 0.42f).toInt().coerceAtLeast(0)
+        val scanYMin = (height * 0.30f).toInt().coerceAtLeast(0)
         val scanYMax = (height * 0.97f).toInt().coerceAtMost(height - 1)
         val scanXMin = (width * 0.02f).toInt().coerceAtLeast(0)
-        val scanXMax = (width * 0.90f).toInt().coerceAtMost(width - 1)
+        val scanXMax = (width * 0.92f).toInt().coerceAtMost(width - 1)
         val maxDividerGap = maxOf(6, Math.round(width * 0.026f))
         val whitePadOffset = maxOf(5, Math.round(width * 0.016f))
         val minSpan = width * 0.16f
-        val maxSpan = width * 0.70f
+        val maxSpan = width * 0.85f
 
         val rows = ArrayList<RowSpan>()
 
@@ -200,7 +200,7 @@ object BarDetector {
             }
             val slice = rows.subList(i, j + 1)
             val minBarH = maxOf(3, Math.round(height * 0.004f))
-            val maxBarH = maxOf(24, Math.round(height * 0.035f))
+            val maxBarH = maxOf(24, Math.round(height * 0.055f))
             if (slice.size in minBarH..maxBarH) {
                 val from = ((slice.size - 1) * 0.2f).toInt().coerceIn(0, slice.size - 1)
                 val to = kotlin.math.ceil(slice.size * 0.8f).toInt().coerceIn(from + 1, slice.size)
@@ -226,7 +226,7 @@ object BarDetector {
         var bestScore = -1e9f
         val maxAlign = maxOf(12, Math.round(width * 0.03f))
         val minGapY = height * 0.02f
-        val maxGapY = height * 0.16f
+        val maxGapY = height * 0.22f
 
         for (a in 0 until bands.size - 2) {
             for (b in a + 1 until bands.size - 1) {
@@ -425,7 +425,7 @@ object BarDetector {
         var bestScore = -1e9f
         val maxAlign = maxOf(12, Math.round(width * 0.05f))
         val minGapY = height * 0.02f
-        val maxGapY = height * 0.16f
+        val maxGapY = height * 0.22f
         for (a in 0 until fillBands.size - 2) {
             for (b in a + 1 until fillBands.size - 1) {
                 for (c in b + 1 until fillBands.size) {

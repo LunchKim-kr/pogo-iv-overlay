@@ -730,23 +730,35 @@ data class Evaluation(
     val isPurified: Boolean = false,
     val isDynamax: Boolean = false,
     val isGigantamax: Boolean = false,
+    val isLucky: Boolean = false,
+    val catchYear: Int? = null,
+    val isOldCatch: Boolean = false,
     val actionTag: String = "",
     val shadowAdvice: String? = null,
     val legacyAdvice: String? = null,
     val cpTrapWarning: String? = null,
+    val oldCatchAdvice: String? = null,
     val isTopPriorityRaid: Boolean = false
 ) {
     val ivPercentText: String
         get() = String.format(Locale.US, "%.1f%%", ivPercent)
 
-    /** 보관을 권하는 이유가 특수개체(이로치/배경/다이맥스/거다이맥스)인지. */
+    /** 보관을 권하는 이유가 특수개체(이로치/반짝/구년산/배경/다이맥스/거다이맥스)인지. */
     val protectedForRareFlag: Boolean get() = type == RecommendationType.SHINY_BACKGROUND
 
-    /** 카드/기록에 붙는 배지 문자열(예: "✨ 이로치 · 🖼️ 배경"). 없으면 null. */
+    /** 카드/기록에 붙는 배지 문자열. 없으면 null. */
     val rareBadge: String?
         get() = buildString {
             if (isGigantamax) append("🔥 거다이")
             else if (isDynamax) append("⚡ 다이맥스")
+            if (isLucky) {
+                if (isNotEmpty()) append(" · ")
+                append("🌟 반짝")
+            }
+            if (isOldCatch) {
+                if (isNotEmpty()) append(" · ")
+                append(catchYear?.let { "📅 ${it}년" } ?: "📅 ~2020")
+            }
             if (isShiny) {
                 if (isNotEmpty()) append(" · ")
                 append("✨ 이로치")
@@ -764,6 +776,7 @@ data class Evaluation(
     /** 카드 경고/안내 박스 문구 리스트 (있을 때만 노출). */
     val alertLines: List<String>
         get() = buildList {
+            oldCatchAdvice?.takeIf { it.isNotBlank() }?.let { add(it) }
             shadowAdvice?.takeIf { it.isNotBlank() }?.let { add(it) }
             cpTrapWarning?.takeIf { it.isNotBlank() }?.let { add(it) }
             legacyAdvice?.takeIf { it.isNotBlank() }?.let { add(it) }
@@ -902,7 +915,10 @@ object PokemonEvaluator {
         hasBackground: Boolean = false,
         isPurified: Boolean = false,
         isDynamax: Boolean = false,
-        isGigantamax: Boolean = false
+        isGigantamax: Boolean = false,
+        isLucky: Boolean = false,
+        catchYear: Int? = null,
+        isOldCatch: Boolean = false
     ): Evaluation {
         val cfg = EvaluatorSettings.sanitize(config)
         val atk = atkIn.coerceIn(0, 15)
@@ -912,11 +928,12 @@ object PokemonEvaluator {
         val percent = total / 45.0 * 100.0
         val pctText = String.format(Locale.US, "%.1f%%", percent)
         val highIv = cfg.isHighIv(percent / 100.0)
+        val effectiveOldCatch = isOldCatch || cfg.isOldCatchYear(catchYear)
 
         if (meta == null) {
             return protectRare(
                 evaluateUnknown(atk, def, sta, total, percent, pctText, cfg),
-                cfg, isShiny, hasBackground, isPurified, isDynamax, isGigantamax, meta, total, pctText
+                cfg, isShiny, hasBackground, isPurified, isDynamax, isGigantamax, isLucky, catchYear, effectiveOldCatch, meta, total, pctText
             )
         }
 
@@ -1010,7 +1027,7 @@ object PokemonEvaluator {
             }
             return protectRare(
                 result(HEADLINE_PERFECT, reason, RecommendationType.PERFECT, "최우선 보관", isTopPriorityRaid = true),
-                cfg, isShiny, hasBackground, isPurified, isDynamax, isGigantamax, meta, total, pctText
+                cfg, isShiny, hasBackground, isPurified, isDynamax, isGigantamax, isLucky, catchYear, effectiveOldCatch, meta, total, pctText
             )
         }
 
@@ -1023,7 +1040,7 @@ object PokemonEvaluator {
             val reason = "$tierText · 공15 고효율($total/45 · $pctText) 최우선 육성!${evolvedSuffix(master)}"
             return protectRare(
                 result(HEADLINE_RAID_TOP, reason, RecommendationType.RAID_MASTER, "최우선 육성", isTopPriorityRaid = true),
-                cfg, isShiny, hasBackground, isPurified, isDynamax, isGigantamax, meta, total, pctText
+                cfg, isShiny, hasBackground, isPurified, isDynamax, isGigantamax, isLucky, catchYear, effectiveOldCatch, meta, total, pctText
             )
         }
 
@@ -1039,7 +1056,7 @@ object PokemonEvaluator {
             val reason = "${tierLabel(target.metaTier!!)} · $rankStr · $spreadLabel($atk/$def/$sta)${evolvedSuffix(target)}"
             return protectRare(
                 result(HEADLINE_PVP, reason, RecommendationType.PVP, "배틀리그"),
-                cfg, isShiny, hasBackground, isPurified, isDynamax, isGigantamax, meta, total, pctText
+                cfg, isShiny, hasBackground, isPurified, isDynamax, isGigantamax, isLucky, catchYear, effectiveOldCatch, meta, total, pctText
             )
         }
 
@@ -1048,7 +1065,7 @@ object PokemonEvaluator {
             val reason = "그림자 공격 +20% · 레이드 ${tierLabel(raidTier)} ($atk/$def/$sta · $pctText)${evolvedSuffix(master)}"
             return protectRare(
                 result(HEADLINE_SHADOW_RAID, reason, RecommendationType.RAID_MASTER, "그림자 육성"),
-                cfg, isShiny, hasBackground, isPurified, isDynamax, isGigantamax, meta, total, pctText
+                cfg, isShiny, hasBackground, isPurified, isDynamax, isGigantamax, isLucky, catchYear, effectiveOldCatch, meta, total, pctText
             )
         }
 
@@ -1063,7 +1080,7 @@ object PokemonEvaluator {
             val reason = "$parts · 공$atk ($total/45 · $pctText) 예비 육성/보관${evolvedSuffix(master)}"
             return protectRare(
                 result(HEADLINE_RAID, reason, RecommendationType.RAID_MASTER, "보관 추천"),
-                cfg, isShiny, hasBackground, isPurified, isDynamax, isGigantamax, meta, total, pctText
+                cfg, isShiny, hasBackground, isPurified, isDynamax, isGigantamax, isLucky, catchYear, effectiveOldCatch, meta, total, pctText
             )
         }
 
@@ -1077,7 +1094,7 @@ object PokemonEvaluator {
         }
         return protectRare(
             result(HEADLINE_TRANSFER, reason, RecommendationType.TRANSFER, "박사행"),
-            cfg, isShiny, hasBackground, isPurified, isDynamax, isGigantamax, meta, total, pctText
+            cfg, isShiny, hasBackground, isPurified, isDynamax, isGigantamax, isLucky, catchYear, effectiveOldCatch, meta, total, pctText
         )
     }
 
@@ -1113,8 +1130,8 @@ object PokemonEvaluator {
     }
 
     /**
-     * 특수개체 예외 보호: 거다이맥스 / 다이맥스 / 스페셜 배경 / 이로치.
-     * 보호 설정이 ON이고 판정이 박사행이면 보관/소장/교환으로 전환한다.
+     * 특수개체 예외 보호: 거다이맥스 / 다이맥스 / 반짝반짝 / ~2020 포획 / 스페셜 배경 / 이로치.
+     * 보호 설정이 ON이고 판정이 박사행이면 보관/소장/반짝교환용으로 전환한다.
      */
     private fun protectRare(
         eval: Evaluation,
@@ -1124,36 +1141,56 @@ object PokemonEvaluator {
         isPurified: Boolean,
         isDynamax: Boolean,
         isGigantamax: Boolean,
+        isLucky: Boolean,
+        catchYear: Int?,
+        isOldCatch: Boolean,
         meta: PokemonMeta?,
         total: Int,
         pctText: String
     ): Evaluation {
+        val oldCatchAdvice = if (isOldCatch) {
+            val yLabel = catchYear?.let { "${it}년" } ?: "~${cfg.oldCatchMaxYear}년"
+            "📅 $yLabel 포획! 확정 반짝반짝 교환용 · 절대 박사행 금지"
+        } else {
+            null
+        }
         val flagged = eval.copy(
             isShiny = isShiny,
             hasBackground = hasBackground,
             isPurified = isPurified,
             isDynamax = isDynamax,
             isGigantamax = isGigantamax,
+            isLucky = isLucky,
+            catchYear = catchYear,
+            isOldCatch = isOldCatch,
+            oldCatchAdvice = oldCatchAdvice,
             formLabel = eval.formLabel ?: meta?.formLabel
         )
         if (!cfg.protectShinyAndBackground) return flagged
-        val hasSpecial = isShiny || hasBackground || isDynamax || isGigantamax
+        val hasSpecial = isShiny || hasBackground || isDynamax || isGigantamax || isLucky || isOldCatch
         if (!hasSpecial) return flagged
         if (flagged.type != RecommendationType.TRANSFER) return flagged
 
+        val yearLabel = catchYear?.let { "${it}년" } ?: "~${cfg.oldCatchMaxYear}년"
         val tags = buildList {
             if (isGigantamax) add("🔥 거다이맥스")
             else if (isDynamax) add("⚡ 다이맥스")
+            if (isLucky) add("🌟 반짝반짝")
+            if (isOldCatch) add("📅 $yearLabel 포획")
             if (hasBackground) add("🖼️ 스페셜 배경")
             if (isShiny) add("✨ 이로치")
         }.joinToString(" · ")
 
         val actionTag = when {
+            isOldCatch -> "반짝교환용"
+            isLucky -> "소장/육성"
             isGigantamax || hasBackground -> "소장/보관"
             isShiny -> "보관/교환"
             else -> "보관 추천"
         }
         val headline = when {
+            isOldCatch -> "📅 $yearLabel 포획 보관 (반짝교환용)"
+            isLucky -> "🌟 반짝반짝 보관 추천 (모래 50% 할인)"
             isGigantamax -> "🔥 거다이맥스 보관 추천"
             isDynamax -> "⚡ 다이맥스 보관 추천"
             hasBackground -> "🖼️ 스페셜 배경 소장 추천"

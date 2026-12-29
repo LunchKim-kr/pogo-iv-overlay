@@ -81,9 +81,13 @@
     <string name="history_group_summary">보관 %1$d · 박사행 %2$d</string>
     <string name="history_group_empty">비교할 기록이 없어요.\n오버레이로 포켓몬을 스캔하면 자동으로 묶어 드려요.</string>
     <string name="history_sort_recent">최신순</string>
+    <string name="history_sort_saved_oldest">저장한 순 (먼저 저장)</string>
     <string name="history_sort_iv">개체값%</string>
     <string name="history_sort_great">슈퍼리그 순위</string>
     <string name="history_sort_ultra">하이퍼리그 순위</string>
+    <string name="history_grouped_sort_role">역할 우선순</string>
+    <string name="history_grouped_sort_oldest">저장한 순 (먼저 저장)</string>
+    <string name="history_grouped_sort_newest">최근 저장순</string>
     <string name="history_empty">저장된 기록이 없어요.</string>
     <string name="history_delete">🗑</string>
     <string name="history_delete_desc">기록 삭제</string>
@@ -104,7 +108,8 @@
     <string name="threshold_pvp_stat_pct">배틀리그 최소 효율: %1$.1f%%</string>
     <string name="threshold_pvp_tier">배틀리그 메타 최소 티어</string>
     <string name="threshold_raid_tier">레이드 최소 티어</string>
-    <string name="threshold_protect">특수개체(이로치·배경·다이맥스·거다이) 보호</string>
+    <string name="threshold_protect">특수개체(이로치·반짝·구년산·배경·맥스) 보호</string>
+    <string name="threshold_old_catch_year">반짝교환 보호 포획 연도</string>
     <string name="btn_reset_thresholds">기본값 복원</string>
     <string name="toast_thresholds_reset">판정 기준선을 기본값으로 되돌렸어요</string>
     <string name="toast_thresholds_saved">설정을 저장했어요</string>
@@ -117,6 +122,13 @@
     <string name="opt_color_shiny">색상 기반 이로치 자동 추정</string>
     <string name="opt_long_press_stop">IV 버튼 길게 눌러(1초) 종료</string>
     <string name="btn_reset_positions">창 / IV 버튼 위치 초기화</string>
+    <string name="btn_scan_region">📐 분할화면 스캔 영역 지정</string>
+    <string name="scan_region_status_auto">현재 스캔 영역: 자동 (폴드 2·3분할 지원)</string>
+    <string name="scan_region_status_custom">현재 스캔 영역: 수동 지정 (%1$s)</string>
+    <string name="region_selector_title">포켓몬 GO 창에 맞춰 이동·크기 조절 (⤢)</string>
+    <string name="region_apply">✓ 적용</string>
+    <string name="toast_region_saved">스캔 영역을 저장했어요</string>
+    <string name="toast_region_auto">자동 분할 감지 모드로 바꿨어요</string>
 
     <!-- 설정 탭: 데이터 & 업데이트 -->
     <string name="title_data_update">데이터 · 앱 업데이트</string>
@@ -168,6 +180,15 @@
     <string name="chip_gigantamax_on">🔥 거다이 ✓</string>
     <string name="chip_purified_off">💫 정화</string>
     <string name="chip_purified_on">💫 정화 ✓</string>
+    <string name="chip_lucky_off">🌟 반짝</string>
+    <string name="chip_lucky_on">🌟 반짝 ✓</string>
+    <string name="chip_old_catch_off">📅 ~2020</string>
+    <string name="chip_old_catch_on">📅 ~2020 ✓</string>
+    <string name="toast_lucky_on">🌟 반짝반짝 표시 ON (모래 50% 할인)</string>
+    <string name="toast_lucky_off">반짝반짝 표시 OFF</string>
+    <string name="toast_old_catch_on">📅 오래된 포획(반짝교환용) 표시 ON</string>
+    <string name="toast_old_catch_off">오래된 포획 표시 OFF</string>
+    <string name="card_lucky_visual">🌟 황금 배경으로 반짝반짝 추정 · 다르면 칩 변경</string>
     <string name="toast_form_changed">폼을 %1$s(으)로 바꿨어요</string>
     <string name="toast_shiny_on">✨ 이로치 표시 ON</string>
     <string name="toast_shiny_off">이로치 표시 OFF</string>

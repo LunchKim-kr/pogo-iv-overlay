@@ -36,6 +36,13 @@ object PokemonComparator {
         val transferSearchQuery: String?
     )
 
+    /** 보관함 그룹/개체 정렬 기준. */
+    enum class GroupItemSort {
+        ROLE_PRIORITY,
+        SAVED_OLDEST,
+        SAVED_NEWEST
+    }
+
     /**
      * [entries]를 진화계열([groupByFamily]=true) 또는 동일 종([groupByFamily]=false)으로 묶고
      * 각 개체의 보관/박사행 역할을 판정한다.
@@ -43,7 +50,8 @@ object PokemonComparator {
     fun groupAndCompare(
         entries: List<HistoryEntry>,
         groupByFamily: Boolean = true,
-        config: EvaluatorConfig = EvaluatorSettings.current()
+        config: EvaluatorConfig = EvaluatorSettings.current(),
+        itemSort: GroupItemSort = GroupItemSort.ROLE_PRIORITY
     ): List<SpeciesGroup> {
         if (entries.isEmpty()) return emptyList()
         val cfg = EvaluatorSettings.sanitize(config)
@@ -59,7 +67,7 @@ object PokemonComparator {
 
         val groups = ArrayList<SpeciesGroup>(buckets.size)
         for ((key, list) in buckets) {
-            val compared = compareGroup(list, cfg)
+            val compared = compareGroup(list, cfg, itemSort)
             val keepCount = compared.count { it.role.isKeep }
             val transferItems = compared.filter { !it.role.isKeep }.map { it.entry }
             val query = buildTransferSearchQuery(transferItems)
@@ -75,13 +83,20 @@ object PokemonComparator {
             )
         }
 
-        // 비교 가능한(2마리+) 종 우선 -> 박사행 추천 있는 종 우선 -> 마릿수 내림차순 -> 최신순
-        return groups.sortedWith(
-            compareByDescending<SpeciesGroup> { it.items.size >= 2 }
-                .thenByDescending { it.transferCount > 0 }
-                .thenByDescending { it.items.size }
-                .thenByDescending { it.items.maxOfOrNull { item -> item.entry.timestamp } ?: 0L }
-        )
+        return when (itemSort) {
+            GroupItemSort.SAVED_OLDEST -> groups.sortedBy { g ->
+                g.items.minOfOrNull { it.entry.timestamp } ?: 0L
+            }
+            GroupItemSort.SAVED_NEWEST -> groups.sortedByDescending { g ->
+                g.items.maxOfOrNull { it.entry.timestamp } ?: 0L
+            }
+            GroupItemSort.ROLE_PRIORITY -> groups.sortedWith(
+                compareByDescending<SpeciesGroup> { it.items.size >= 2 }
+                    .thenByDescending { it.transferCount > 0 }
+                    .thenByDescending { it.items.size }
+                    .thenByDescending { it.items.maxOfOrNull { item -> item.entry.timestamp } ?: 0L }
+            )
+        }
     }
 
     private fun groupKeyAndTitle(entry: HistoryEntry, groupByFamily: Boolean): Pair<String, String> {
@@ -111,7 +126,11 @@ object PokemonComparator {
         return if (sameFam.size > 1 && top != null) "${top.baseKo} 계열" else meta.baseKo
     }
 
-    private fun compareGroup(list: List<HistoryEntry>, cfg: EvaluatorConfig): List<ComparedItem> {
+    private fun compareGroup(
+        list: List<HistoryEntry>,
+        cfg: EvaluatorConfig,
+        itemSort: GroupItemSort
+    ): List<ComparedItem> {
         val assigned = HashMap<Long, Pair<KeepRole, String>>()
         val raidSorted = list.sortedWith(
             compareByDescending<HistoryEntry> { it.ivTotal == 45 }
@@ -198,11 +217,16 @@ object PokemonComparator {
                 "쇼케이스 예상 ${showcaseBest.showcaseScore}점 · 그룹 내 1등"
         }
 
-        // 7) 특수개체 보호 (거다이/다이맥스/배경/이로치)
+        // 7) 특수개체 보호 (거다이/다이맥스/반짝반짝/20년 이전 포획/배경/이로치)
         for (e in list) {
             if (e.id in assigned) continue
             if (!cfg.protectShinyAndBackground) continue
             when {
+                e.isOldCatch || cfg.isOldCatchYear(e.catchYear) -> {
+                    val y = e.catchYear?.let { "${it}년" } ?: "~${cfg.oldCatchMaxYear}년"
+                    assigned[e.id] = KeepRole.TRADE_CANDIDATE to "📅 $y 포획 · 확정 반짝교환용 보관"
+                }
+                e.isLucky -> assigned[e.id] = KeepRole.SPECIAL_KEEP to "🌟 반짝반짝 · 강화 모래 50% 할인"
                 e.isGigantamax -> assigned[e.id] = KeepRole.SPECIAL_KEEP to "거다이맥스 소장/보관"
                 e.hasBackground -> assigned[e.id] = KeepRole.SPECIAL_KEEP to "스페셜 배경 소장/보관"
                 e.isDynamax -> assigned[e.id] = KeepRole.SPECIAL_KEEP to "다이맥스 보관"
@@ -231,22 +255,28 @@ object PokemonComparator {
             ComparedItem(entry = e, role = pair.first, reason = pair.second, tags = tags)
         }
 
-        return items.sortedWith(
-            compareBy<ComparedItem> { it.role.priority }
-                .thenByDescending { it.entry.ivTotal }
-                .thenByDescending { it.entry.cp ?: 0 }
-        )
+        return when (itemSort) {
+            GroupItemSort.SAVED_OLDEST -> items.sortedBy { it.entry.timestamp }
+            GroupItemSort.SAVED_NEWEST -> items.sortedByDescending { it.entry.timestamp }
+            GroupItemSort.ROLE_PRIORITY -> items.sortedWith(
+                compareBy<ComparedItem> { it.role.priority }
+                    .thenByDescending { it.entry.ivTotal }
+                    .thenByDescending { it.entry.cp ?: 0 }
+            )
+        }
     }
 
     private fun isShadowEntry(e: HistoryEntry): Boolean =
         e.formLabel == PokemonDatabase.FORM_SHADOW || (e.speciesId?.endsWith("_shadow") == true)
 
     private fun buildTags(e: HistoryEntry): List<String> {
-        val out = ArrayList<String>(5)
+        val out = ArrayList<String>(7)
         if (isShadowEntry(e)) out.add("👤 그림자")
         if (e.isPurified) out.add("💫 정화")
         if (e.isGigantamax) out.add("🔥 거다이")
         else if (e.isDynamax) out.add("⚡ 다이맥스")
+        if (e.isLucky) out.add("🌟 반짝")
+        if (e.isOldCatch) out.add(e.catchYear?.let { "📅 ${it}년" } ?: "📅 ~2020")
         if (e.isShiny) out.add("✨ 이로치")
         if (e.hasBackground) out.add("🖼️ 배경")
         if (e.greatCpTrap || e.ultraCpTrap) out.add("⚠️ CP함정")

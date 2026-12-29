@@ -140,4 +140,23 @@ class PokemonComparatorTest {
         assertTrue(banner.contains("이미 저장된 개체"))
         assertTrue(banner.contains("박사행 추천"))
     }
+
+    @Test
+    fun savedOrderSortAndLuckyOldCatchProtectionWork() {
+        val list = listOf(
+            entry(1, "dragonite", "망나뇽", 3700, 15, 15, 15, "FAMILY_DRATINI").copy(timestamp = 3000L),
+            entry(2, "dratini", "미뇽", 512, 5, 5, 5, "FAMILY_DRATINI").copy(timestamp = 1000L, isLucky = true),
+            entry(3, "dratini", "미뇽", 400, 4, 4, 4, "FAMILY_DRATINI").copy(timestamp = 2000L, catchYear = 2018, isOldCatch = true)
+        )
+        val oldest = PokemonComparator.groupAndCompare(
+            list,
+            groupByFamily = true,
+            itemSort = PokemonComparator.GroupItemSort.SAVED_OLDEST
+        )
+        assertEquals(listOf(2L, 3L, 1L), oldest.first().items.map { it.entry.id })
+        val roles = oldest.first().items.associate { it.entry.id to it.role }
+        assertEquals(PokemonComparator.KeepRole.SPECIAL_KEEP, roles[2L])
+        assertEquals(PokemonComparator.KeepRole.TRADE_CANDIDATE, roles[3L])
+        assertEquals(0, oldest.first().transferCount)
+    }
 }

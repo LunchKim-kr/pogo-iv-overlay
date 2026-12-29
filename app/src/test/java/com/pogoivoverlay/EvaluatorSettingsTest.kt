@@ -20,6 +20,7 @@ class EvaluatorSettingsTest {
         assertFalse(cfg.miniCardMode)
         assertFalse(cfg.longPressStopsOverlay)
         assertTrue(cfg.autoRecognizeSaved)
+        assertEquals(2020, cfg.oldCatchMaxYear)
         assertTrue(EvaluatorSettings.isDefault(cfg))
         assertEquals(cfg, EvaluatorSettings.fromMap(emptyMap()))
     }
@@ -100,7 +101,8 @@ class EvaluatorSettingsTest {
             enableColorShinyDetection = false,
             miniCardMode = true,
             longPressStopsOverlay = true,
-            autoRecognizeSaved = false
+            autoRecognizeSaved = false,
+            oldCatchMaxYear = 2019
         )
         assertEquals(cfg, EvaluatorSettings.fromMap(EvaluatorSettings.toMap(cfg)))
     }

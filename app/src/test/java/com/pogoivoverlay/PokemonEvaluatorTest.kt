@@ -139,4 +139,19 @@ class PokemonEvaluatorTest {
         assertEquals(RecommendationType.PVP, PokemonEvaluator.evaluate(null, 2, 15, 14).type)
         assertEquals(RecommendationType.TRANSFER, PokemonEvaluator.evaluate(null, 12, 12, 12).type)
     }
+
+    @Test
+    fun luckyAndOldCatchAreProtectedFromTransfer() {
+        val meta = PokemonDatabase.findByKoreanName("망나뇽")
+        val lucky = PokemonEvaluator.evaluate(meta, 12, 12, 12, isLucky = true)
+        assertEquals(RecommendationType.SHINY_BACKGROUND, lucky.type)
+        assertTrue(lucky.headline.contains("반짝반짝"))
+        assertTrue(lucky.rareBadge!!.contains("반짝"))
+
+        val oldCatch = PokemonEvaluator.evaluate(meta, 5, 5, 5, catchYear = 2019, isOldCatch = true)
+        assertEquals(RecommendationType.SHINY_BACKGROUND, oldCatch.type)
+        assertTrue(oldCatch.headline.contains("2019년"))
+        assertNotNull(oldCatch.oldCatchAdvice)
+        assertTrue(oldCatch.oldCatchAdvice!!.contains("반짝반짝 교환용"))
+    }
 }

@@ -277,12 +277,35 @@
                         android:id="@+id/cbOnlyDuplicates"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:layout_marginStart="12dp"
+                        android:layout_marginStart="10dp"
                         android:checked="false"
                         android:minHeight="0dp"
                         android:text="@string/history_only_duplicates"
                         android:textColor="#33333D"
                         android:textSize="12sp" />
+
+                </LinearLayout>
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="정렬"
+                        android:textColor="#5B5B66"
+                        android:textSize="12sp" />
+
+                    <Spinner
+                        android:id="@+id/spGroupedSort"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="6dp"
+                        android:layout_weight="1" />
 
                 </LinearLayout>
 
@@ -604,6 +627,29 @@
 
                         </LinearLayout>
 
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="4dp"
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal">
+
+                            <TextView
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_weight="1"
+                                android:text="@string/threshold_old_catch_year"
+                                android:textColor="#33333D"
+                                android:textSize="13sp" />
+
+                            <Spinner
+                                android:id="@+id/spOldCatchYear"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:minWidth="92dp" />
+
+                        </LinearLayout>
+
                         <com.google.android.material.switchmaterial.SwitchMaterial
                             android:id="@+id/swProtectRare"
                             android:layout_width="match_parent"
@@ -695,6 +741,25 @@
                             android:text="@string/opt_long_press_stop"
                             android:textColor="#33333D"
                             android:textSize="13sp" />
+
+                        <TextView
+                            android:id="@+id/tvScanRegionStatus"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="6dp"
+                            android:text="@string/scan_region_status_auto"
+                            android:textColor="#5B5B66"
+                            android:textSize="12sp" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnScanRegion"
+                            style="@style/Widget.Material3.Button.TonalButton"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="4dp"
+                            android:text="@string/btn_scan_region"
+                            android:textSize="13.5sp"
+                            app:cornerRadius="12dp" />
 
                         <com.google.android.material.button.MaterialButton
                             android:id="@+id/btnResetPositions"

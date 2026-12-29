@@ -425,4 +425,34 @@ class VisualFeatureDetectorTest {
         assertTrue(VisualFeatureDetector.typesInText("7.53kg 몸무게 악 32m").isEmpty())
         assertTrue(VisualFeatureDetector.typesInText(null).isEmpty())
     }
+
+    // ------------------------------------------------------------ 반짝반짝 / 20년 이전 포획
+
+    @Test
+    fun luckyKeywordAndGoldSkyAreDetectedWithoutTriggeringShiny() {
+        assertTrue(VisualFeatureDetector.luckyKeywordIn("반짝반짝 포켓몬"))
+        assertTrue(VisualFeatureDetector.luckyKeywordIn("Lucky Pokémon"))
+        assertFalse(VisualFeatureDetector.shinyKeywordIn("반짝반짝 포켓몬"))
+        assertFalse(VisualFeatureDetector.luckyKeywordIn("일반 망나뇽"))
+
+        val w = 240
+        val h = 480
+        val goldSky = image(w, h) { _, y ->
+            if (y < (h * 0.25).toInt()) argb(245, 200, 65) else argb(250, 248, 238)
+        }
+        val res = VisualFeatureDetector.detectLucky(goldSky, w, h, ocrLucky = false, isShadow = false)
+        assertTrue(res.detected)
+        assertFalse(res.fromOcr)
+        assertFalse(VisualFeatureDetector.detectLucky(goldSky, w, h, ocrLucky = false, isShadow = true).detected)
+    }
+
+    @Test
+    fun catchYearParserHandlesDatesAndOldYearBadge() {
+        assertEquals(2019, VisualFeatureDetector.parseCatchYear("잡은 날: 2019-07-14"))
+        assertEquals(2018, VisualFeatureDetector.parseCatchYear("2018.08.11 대한민국"))
+        assertEquals(2020, VisualFeatureDetector.parseCatchYear("Jul 14, 2020"))
+        assertEquals(2017, VisualFeatureDetector.parseCatchYear("CP 2019\n2017", listOf("CP 2019", "2017")))
+        assertEquals(2026, VisualFeatureDetector.parseCatchYear("2026-12-17, 화성시"))
+        assertNull(VisualFeatureDetector.parseCatchYear("CP 2018\n망나뇽", listOf("CP 2018", "망나뇽")))
+    }
 }

@@ -47,6 +47,8 @@ class MainActivity : AppCompatActivity() {
     private val selectedIds = HashSet<Long>()
     private var currentEntries: List<HistoryEntry> = emptyList()
     private var sortMode = 0
+    private var groupedSortMode = PokemonComparator.GroupItemSort.ROLE_PRIORITY
+    private var savedOrderMap: Map<Long, Int> = emptyMap()
     private var isGroupedMode = true
     private var selectedGroupKey: String? = null
     private var currentGroups: List<PokemonComparator.SpeciesGroup> = emptyList()
@@ -88,6 +90,7 @@ class MainActivity : AppCompatActivity() {
         setupSettingsPanel()
         setupHistoryPanel()
         refreshUi()
+        refreshScanRegionStatus()
         refreshRankingStatus()
         setupUpdateSection()
 
@@ -204,6 +207,15 @@ class MainActivity : AppCompatActivity() {
         }
         binding.spRaidTier.setSelection(EvaluatorSettings.TIER_OPTIONS.indexOf(cfg.minRaidTier).coerceAtLeast(0))
 
+        binding.spOldCatchYear.adapter = ArrayAdapter(
+            this,
+            android.R.layout.simple_spinner_item,
+            EvaluatorSettings.OLD_CATCH_YEAR_OPTIONS.map { "${it}년 이하" }
+        ).apply { setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
+        binding.spOldCatchYear.setSelection(
+            EvaluatorSettings.OLD_CATCH_YEAR_OPTIONS.indexOf(EvaluatorSettings.clampOldCatchYear(cfg.oldCatchMaxYear)).coerceAtLeast(0)
+        )
+
         binding.swProtectRare.isChecked = cfg.protectShinyAndBackground
         binding.swAutoRecognizeSaved.isChecked = cfg.autoRecognizeSaved
         binding.swMiniCard.isChecked = cfg.miniCardMode
@@ -239,6 +251,7 @@ class MainActivity : AppCompatActivity() {
         binding.spPvpStatPct.onItemSelectedListener = onItemSelected
         binding.spPvpTier.onItemSelectedListener = onItemSelected
         binding.spRaidTier.onItemSelectedListener = onItemSelected
+        binding.spOldCatchYear.onItemSelectedListener = onItemSelected
 
         val onSwitch = android.widget.CompoundButton.OnCheckedChangeListener { _, _ ->
             if (!suppressThresholdEvents) saveSettings()
@@ -257,6 +270,7 @@ class MainActivity : AppCompatActivity() {
 
         binding.btnResetPositions.setOnClickListener {
             getSharedPreferences("overlay_ui_prefs", Context.MODE_PRIVATE).edit().clear().apply()
+            refreshScanRegionStatus()
             if (OverlayService.isRunning) {
                 try {
                     startService(Intent(this, OverlayService::class.java).apply {
@@ -267,6 +281,9 @@ class MainActivity : AppCompatActivity() {
             }
             Toast.makeText(this, R.string.toast_positions_reset, Toast.LENGTH_SHORT).show()
         }
+
+        binding.btnScanRegion.setOnClickListener { openScanRegionConfigurator() }
+        refreshScanRegionStatus()
 
         binding.btnUpdateRankings.setOnClickListener {
             if (RankingUpdater.isUpdating()) return@setOnClickListener
@@ -297,6 +314,9 @@ class MainActivity : AppCompatActivity() {
         )
         binding.spPvpTier.setSelection(EvaluatorSettings.TIER_OPTIONS.indexOf(cfg.minPvpMetaTier).coerceAtLeast(0))
         binding.spRaidTier.setSelection(EvaluatorSettings.TIER_OPTIONS.indexOf(cfg.minRaidTier).coerceAtLeast(0))
+        binding.spOldCatchYear.setSelection(
+            EvaluatorSettings.OLD_CATCH_YEAR_OPTIONS.indexOf(EvaluatorSettings.clampOldCatchYear(cfg.oldCatchMaxYear)).coerceAtLeast(0)
+        )
         binding.swProtectRare.isChecked = cfg.protectShinyAndBackground
         binding.swAutoRecognizeSaved.isChecked = cfg.autoRecognizeSaved
         binding.swMiniCard.isChecked = cfg.miniCardMode
@@ -330,7 +350,10 @@ class MainActivity : AppCompatActivity() {
             enableColorShinyDetection = binding.swColorShiny.isChecked,
             miniCardMode = binding.swMiniCard.isChecked,
             longPressStopsOverlay = binding.swLongPressStop.isChecked,
-            autoRecognizeSaved = binding.swAutoRecognizeSaved.isChecked
+            autoRecognizeSaved = binding.swAutoRecognizeSaved.isChecked,
+            oldCatchMaxYear = EvaluatorSettings.OLD_CATCH_YEAR_OPTIONS.getOrElse(
+                binding.spOldCatchYear.selectedItemPosition.coerceIn(0, EvaluatorSettings.OLD_CATCH_YEAR_OPTIONS.size - 1)
+            ) { EvaluatorConfig.DEFAULT_OLD_CATCH_MAX_YEAR }
         )
     }
 
@@ -396,6 +419,28 @@ class MainActivity : AppCompatActivity() {
             refreshGroupedView()
         }
 
+        val groupedSortLabels = listOf(
+            getString(R.string.history_grouped_sort_role),
+            getString(R.string.history_grouped_sort_oldest),
+            getString(R.string.history_grouped_sort_newest)
+        )
+        binding.spGroupedSort.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_item, groupedSortLabels).apply {
+            setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
+        }
+        binding.spGroupedSort.setSelection(0)
+        binding.spGroupedSort.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, position: Int, id: Long) {
+                groupedSortMode = when (position) {
+                    1 -> PokemonComparator.GroupItemSort.SAVED_OLDEST
+                    2 -> PokemonComparator.GroupItemSort.SAVED_NEWEST
+                    else -> PokemonComparator.GroupItemSort.ROLE_PRIORITY
+                }
+                refreshGroupedView()
+            }
+
+            override fun onNothingSelected(parent: android.widget.AdapterView<*>?) {}
+        }
+
         binding.btnCopyTransferQuery.setOnClickListener {
             val group = currentGroups.firstOrNull { it.groupKey == selectedGroupKey } ?: return@setOnClickListener
             val query = group.transferSearchQuery
@@ -426,6 +471,7 @@ class MainActivity : AppCompatActivity() {
 
         val sortLabels = listOf(
             getString(R.string.history_sort_recent),
+            getString(R.string.history_sort_saved_oldest),
             getString(R.string.history_sort_iv),
             getString(R.string.history_sort_great),
             getString(R.string.history_sort_ultra)
@@ -490,12 +536,22 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun refreshSavedOrderMap(all: List<HistoryEntry>) {
+        val oldestFirst = all.sortedBy { it.timestamp }
+        val map = HashMap<Long, Int>(oldestFirst.size)
+        oldestFirst.forEachIndexed { idx, e -> map[e.id] = idx + 1 }
+        savedOrderMap = map
+    }
+
     private fun refreshGroupedView() {
-        val filtered = filteredBySearch(HistoryRepository.all())
+        val all = HistoryRepository.all()
+        refreshSavedOrderMap(all)
+        val filtered = filteredBySearch(all)
         var groups = PokemonComparator.groupAndCompare(
             entries = filtered,
             groupByFamily = binding.cbGroupFamily.isChecked,
-            config = EvaluatorSettings.current()
+            config = EvaluatorSettings.current(),
+            itemSort = groupedSortMode
         )
         if (binding.cbOnlyDuplicates.isChecked) {
             groups = groups.filter { it.items.size >= 2 }
@@ -600,7 +656,8 @@ class MainActivity : AppCompatActivity() {
             b.tvRoleBadge.text = item.role.badge
             b.tvRoleBadge.backgroundTintList = ColorStateList.valueOf(badgeBg)
             b.tvRoleBadge.setTextColor(badgeText)
-            b.tvCompName.text = e.name
+            val orderNo = savedOrderMap[e.id]?.let { "#$it · " } ?: ""
+            b.tvCompName.text = "$orderNo${e.name}"
 
             val cpText = e.cp?.let { "CP $it" } ?: "CP --"
             b.tvCompStats.text = "$cpText · ${e.atk}/${e.def}/${e.sta} · ${e.ivPercentText} (${e.ivTotal}/45)"
@@ -652,20 +709,22 @@ class MainActivity : AppCompatActivity() {
 
     private fun applyHistoryFilterAndSort() {
         val all = HistoryRepository.all()
+        refreshSavedOrderMap(all)
         val validIds = all.mapTo(HashSet()) { it.id }
         selectedIds.retainAll(validIds)
 
         val filtered = filteredBySearch(all)
         currentEntries = when (sortMode) {
-            1 -> filtered.sortedWith(
+            1 -> filtered.sortedBy { it.timestamp }
+            2 -> filtered.sortedWith(
                 compareByDescending<HistoryEntry> { it.ivPercent }.thenByDescending { it.timestamp }
             )
-            2 -> filtered.sortedWith(
+            3 -> filtered.sortedWith(
                 compareBy<HistoryEntry> { it.greatRank ?: Int.MAX_VALUE }
                     .thenByDescending { it.greatPercent ?: -1.0 }
                     .thenByDescending { it.timestamp }
             )
-            3 -> filtered.sortedWith(
+            4 -> filtered.sortedWith(
                 compareBy<HistoryEntry> { it.ultraRank ?: Int.MAX_VALUE }
                     .thenByDescending { it.ultraPercent ?: -1.0 }
                     .thenByDescending { it.timestamp }
@@ -733,8 +792,9 @@ class MainActivity : AppCompatActivity() {
                 if (checked) selectedIds.add(e.id) else selectedIds.remove(e.id)
                 updateSelectionUi()
             }
+            val orderNo = savedOrderMap[e.id]?.let { "#$it · " } ?: ""
             val enPart = if (!e.enName.isNullOrBlank()) " (${e.enName})" else ""
-            b.tvHistoryName.text = "${e.name}$enPart"
+            b.tvHistoryName.text = "$orderNo${e.name}$enPart"
             val cpText = e.cp?.let { "CP $it" } ?: "CP --"
             b.tvHistorySub.text = "$cpText · 공${e.atk}/방${e.def}/체${e.sta} · ${e.ivPercentText} (${e.ivTotal}/45)"
             val tags = e.tagLine
@@ -902,6 +962,7 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         refreshUi()
+        refreshScanRegionStatus()
         refreshRankingStatus()
         if (binding.tabLayout.selectedTabPosition == 1) {
             refreshHistoryViews()
@@ -1118,6 +1179,73 @@ class MainActivity : AppCompatActivity() {
     }
 
     // ------------------------------------------------------------ helpers
+
+    private fun refreshScanRegionStatus() {
+        val raw = getSharedPreferences("overlay_ui_prefs", Context.MODE_PRIVATE).getString("scan_region", null)
+        val parsed = ScreenRegionDetector.NormalizedRect.parse(raw)
+        binding.tvScanRegionStatus.text = if (parsed == null || parsed.isFullScreen()) {
+            getString(R.string.scan_region_status_auto)
+        } else {
+            val label = when {
+                parsed.right <= 0.52f && parsed.bottom >= 0.98f -> "좌반"
+                parsed.left >= 0.48f && parsed.bottom >= 0.98f -> "우반"
+                parsed.right <= 0.52f && parsed.bottom <= 0.52f -> "좌상"
+                parsed.left >= 0.48f && parsed.bottom <= 0.52f -> "우상"
+                parsed.right <= 0.52f && parsed.top >= 0.48f -> "좌하"
+                parsed.left >= 0.48f && parsed.top >= 0.48f -> "우하"
+                else -> "자유 영역"
+            }
+            getString(R.string.scan_region_status_custom, label)
+        }
+    }
+
+    private fun openScanRegionConfigurator() {
+        if (OverlayService.isRunning) {
+            try {
+                startService(Intent(this, OverlayService::class.java).apply {
+                    action = OverlayService.ACTION_OPEN_REGION_SELECTOR
+                })
+                Toast.makeText(this, "포켓몬 GO 화면에서 틀을 맞춰 적용하세요", Toast.LENGTH_SHORT).show()
+                return
+            } catch (_: Throwable) {
+            }
+        }
+        val labels = arrayOf(
+            "자동 (폴드 2·3분할 지원)",
+            "좌반 (화면 왼쪽)",
+            "우반 (화면 오른쪽)",
+            "좌상 (3분할 왼쪽 위)",
+            "우상 (3분할 오른쪽 위)",
+            "좌하 (3분할 왼쪽 아래)",
+            "우하 (3분할 오른쪽 아래)"
+        )
+        val presets = arrayOf(
+            null,
+            ScreenRegionDetector.NormalizedRect.LEFT_HALF,
+            ScreenRegionDetector.NormalizedRect.RIGHT_HALF,
+            ScreenRegionDetector.NormalizedRect.TOP_LEFT,
+            ScreenRegionDetector.NormalizedRect.TOP_RIGHT,
+            ScreenRegionDetector.NormalizedRect.BOTTOM_LEFT,
+            ScreenRegionDetector.NormalizedRect.BOTTOM_RIGHT
+        )
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.btn_scan_region)
+            .setItems(labels) { _, which ->
+                val prefs = getSharedPreferences("overlay_ui_prefs", Context.MODE_PRIVATE).edit()
+                val chosen = presets[which]
+                if (chosen == null) {
+                    prefs.remove("scan_region")
+                    Toast.makeText(this, R.string.toast_region_auto, Toast.LENGTH_SHORT).show()
+                } else {
+                    prefs.putString("scan_region", chosen.serialize())
+                    Toast.makeText(this, R.string.toast_region_saved, Toast.LENGTH_SHORT).show()
+                }
+                prefs.apply()
+                refreshScanRegionStatus()
+            }
+            .setNegativeButton(R.string.dialog_cancel, null)
+            .show()
+    }
 
     private fun copyToClipboard(label: String, text: String) {
         try {

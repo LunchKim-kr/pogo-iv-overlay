@@ -396,13 +396,110 @@ object VisualFeatureDetector {
 
     // ------------------------------------------------------------ OCR helpers
 
-    private val shinyKeywords = listOf("이로치", "반짝", "shiny")
+    private val shinyKeywords = listOf("이로치", "색이다른", "색이 다른", "shiny")
 
-    /** OCR 텍스트에 이로치 표시가 있는지(픽셀 추정 없음). */
+    /** OCR 텍스트에 이로치 표시가 있는지. ('반짝'은 반짝반짝 포켓몬과 겹치므로 제외!) */
     fun shinyKeywordIn(text: String?): Boolean {
         if (text.isNullOrBlank()) return false
         val lower = text.lowercase()
         return shinyKeywords.any { lower.contains(it) } || text.contains("✨")
+    }
+
+    // ------------------------------------------------------------ lucky (반짝반짝)
+
+    data class LuckyResult(
+        val detected: Boolean,
+        val confidence: Double,
+        val goldSkyFraction: Double,
+        val fromOcr: Boolean = false
+    )
+
+    private val luckyKeywords = listOf(
+        "반짝반짝", "반짝포켓몬", "반짝 포켓몬", "lucky pokemon", "lucky pokémon", "luckypokemon"
+    )
+    private val luckyWordRegex = Regex("(?i)\\blucky\\b")
+
+    /** OCR에 반짝반짝 포켓몬 문구가 있는지. */
+    fun luckyKeywordIn(text: String?): Boolean {
+        if (text.isNullOrBlank()) return false
+        val lower = text.lowercase()
+        val compact = lower.filterNot { it.isWhitespace() }
+        if (luckyKeywords.any { lower.contains(it) || compact.contains(it.filterNot { c -> c.isWhitespace() }) }) {
+            return true
+        }
+        return luckyWordRegex.containsMatchIn(lower)
+    }
+
+    /**
+     * 반짝반짝 포켓몬 판정: OCR 우선 + 그림자가 아닐 때 상단 좌우의 따뜻한 황금빛 배경 비율(≥0.52).
+     */
+    fun detectLucky(
+        pixels: IntArray,
+        width: Int,
+        height: Int,
+        ocrLucky: Boolean,
+        isShadow: Boolean = false
+    ): LuckyResult {
+        if (ocrLucky) return LuckyResult(true, 1.0, 0.0, fromOcr = true)
+        if (isShadow || width < 24 || height < 24 || pixels.size < width * height) {
+            return LuckyResult(false, 0.0, 0.0, fromOcr = false)
+        }
+        val y0 = (height * 0.06).toInt().coerceIn(0, height - 1)
+        val y1 = ceilInt(height * 0.22).coerceIn(y0 + 1, height)
+        var hits = 0
+        var total = 0
+        fun scanBand(x0f: Double, x1f: Double) {
+            val x0 = (width * x0f).toInt().coerceIn(0, width - 1)
+            val x1 = ceilInt(width * x1f).coerceIn(x0 + 1, width)
+            for (j in 0 until 14) {
+                val y = y0 + ((y1 - y0) * (j * 2 + 1)) / 28
+                for (i in 0 until 24) {
+                    val x = x0 + ((x1 - x0) * (i * 2 + 1)) / 48
+                    val p = pixels[y * width + x]
+                    val r = (p shr 16) and 0xFF
+                    val g = (p shr 8) and 0xFF
+                    val b = p and 0xFF
+                    total++
+                    // 반짝반짝 포켓몬 특유의 따뜻한 황금빛 배경
+                    if (r >= 195 && g in 140..225 && b <= 110 && r - b >= 90 && g - b >= 45 && r >= g) {
+                        hits++
+                    }
+                }
+            }
+        }
+        scanBand(0.02, 0.24)
+        scanBand(0.76, 0.98)
+        val frac = if (total > 0) hits.toDouble() / total else 0.0
+        val visualLucky = frac >= 0.52
+        return LuckyResult(visualLucky, if (visualLucky) 0.70 else 0.0, frac, fromOcr = false)
+    }
+
+    // ------------------------------------------------------------ catch year (20년 이전 포획)
+
+    private val catchYearYmdRegex = Regex("(20(1[6-9]|2[0-9]))\\s*[.\\-/년]\\s*(?:1[0-2]|0?[1-9])")
+    private val catchYearDmyRegex = Regex("(?:3[01]|[12][0-9]|0?[1-9])\\s*[.\\-/]\\s*(?:3[01]|[12][0-9]|0?[1-9])\\s*[.\\-/]\\s*(20(1[6-9]|2[0-9]))")
+    private val catchYearEnRegex = Regex("(?i)(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\\.?\\s+\\d{1,2},?\\s+(20(1[6-9]|2[0-9]))")
+    private val yearBadgeRegex = Regex("^\\s*(20(1[6-9]|20))\\s*$")
+
+    /**
+     * 평가 화면 텍스트에서 포획 연도(2016~2029)를 추출한다.
+     * 날짜 문구(예: `2019-07-14`, `2018.08.11`, `Jul 14, 2019`) 우선,
+     * 없으면 포켓몬 GO 우측 주황색 단독 연도 배지(`2016`~`2020`)를 확인한다.
+     */
+    fun parseCatchYear(text: String?, lines: List<String> = emptyList()): Int? {
+        if (!text.isNullOrBlank()) {
+            catchYearYmdRegex.find(text)?.groupValues?.getOrNull(1)?.toIntOrNull()?.let { return it }
+            catchYearDmyRegex.find(text)?.groupValues?.getOrNull(1)?.toIntOrNull()?.let { return it }
+            catchYearEnRegex.find(text)?.groupValues?.getOrNull(1)?.toIntOrNull()?.let { return it }
+        }
+        val candidates = if (lines.isNotEmpty()) lines else text?.split('\n') ?: emptyList()
+        for (line in candidates) {
+            if (line.contains("CP", ignoreCase = true)) continue
+            if (line.contains("m", ignoreCase = true) || line.contains("kg", ignoreCase = true)) continue
+            val cleaned = line.trim().trim('•', '·', '-', '[', ']', '(', ')')
+            yearBadgeRegex.matchEntire(cleaned)?.groupValues?.getOrNull(1)?.toIntOrNull()?.let { return it }
+        }
+        return null
     }
 
     private val backgroundKeywords = listOf(

@@ -92,12 +92,16 @@ object PowerUpCalculator {
     // idx 97 (Lv 49.5): stardust 15000, candy 0, xl 20
     // 합산 XL: (10+12+15+17+20)*4 = 74*4 = 296 XL! (정확한 Pokémon GO 공식 값!)
 
-    // 그림자(1.2배) / 정화(0.9배) 보정: 단일 강화 1회 기준
-    private fun adjustStardust(base: Int, isShadow: Boolean, isPurified: Boolean): Int = when {
-        base <= 0 -> 0
-        isShadow -> ceil(base * 1.2).toInt()
-        isPurified -> max(1, floor(base * 0.9).toInt())
-        else -> base
+    // 그림자(1.2배) / 정화(0.9배) / 반짝반짝(별의모래 50% 할인) 보정
+    private fun adjustStardust(base: Int, isShadow: Boolean, isPurified: Boolean, isLucky: Boolean): Int {
+        if (base <= 0) return 0
+        var dust = when {
+            isShadow -> ceil(base * 1.2).toInt()
+            isPurified -> max(1, floor(base * 0.9).toInt())
+            else -> base
+        }
+        if (isLucky) dust = max(1, ceil(dust * 0.5).toInt())
+        return dust
     }
 
     private fun adjustCandy(base: Int, isShadow: Boolean, isPurified: Boolean): Int = when {
@@ -164,7 +168,8 @@ object PowerUpCalculator {
         fromLevel: Double,
         toLevel: Double,
         isShadow: Boolean = false,
-        isPurified: Boolean = false
+        isPurified: Boolean = false,
+        isLucky: Boolean = false
     ): Cost {
         val start = fromLevel.coerceIn(1.0, 50.0)
         val end = toLevel.coerceIn(1.0, 50.0)
@@ -175,7 +180,7 @@ object PowerUpCalculator {
         var candy = 0
         var xl = 0
         for (idx in startIdx until endIdx) {
-            dust += adjustStardust(stardustTable[idx], isShadow, isPurified)
+            dust += adjustStardust(stardustTable[idx], isShadow, isPurified, isLucky)
             candy += adjustCandy(candyTable[idx], isShadow, isPurified)
             xl += adjustXl(candyXlTable[idx], isShadow, isPurified)
         }
@@ -226,6 +231,7 @@ object PowerUpCalculator {
         isShiny: Boolean = false,
         isShadow: Boolean = false,
         isGigantamax: Boolean = false,
+        isLucky: Boolean = false,
         maxLength: Int = 12
     ): String {
         val cleanName = baseName
@@ -247,6 +253,7 @@ object PowerUpCalculator {
             }
             if (isGigantamax) append("G")
             if (isShadow) append("S")
+            if (isLucky) append("L")
             if (isShiny) append("★")
         }
         val availableForName = (maxLength - suffix.length).coerceAtLeast(1)

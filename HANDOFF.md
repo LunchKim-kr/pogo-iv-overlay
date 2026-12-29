@@ -4,12 +4,13 @@
 > 코드·데이터·릴리스 규칙을 실제 저장소 내용과 1:1로 대조해 정리한 인수인계 문서입니다.
 >
 > - 기준 커밋: `c686449` (`feat: v3.1.0 저장된 포켓몬 자동 인식 배너 및 카드 비교 표시`, 2026-12-21)
-> - 기준 버전: **v3.1.0 / versionCode 8**
+> - 기준 버전: **v3.2.0 / versionCode 9**
 > - 저장소: <https://github.com/LunchKim-kr/pogo-iv-overlay> (Public, 기본 브랜치 `main`)
 > - 주요 이력:
 >   - `c6f9b26` — v2.2.2 (포켓몬 대표색 비교 기반 이로치 자동 인식)
 >   - `82e179a` / `6630650` — v3.0.0 대규모 개편 (정밀 판정·CP 함정·레거시 진화 보류·다이맥스/정화 인식·IV 버튼/창 이동 버그 수정·3탭 UI·종별 정리·육성 비용·닉네임/박사행 복사)
 >   - `c686449` — v3.1.0 (저장된 포켓몬 자동 인식 배너 + 스캔 카드 보관함 비교 표시)
+>   - **v3.2.0** (갤럭시 폴드 2·3분할 자동 감지/수동 영역 지정, 반짝반짝 인식·모래 50% 할인, 20년 이전 포획 인식·보호, 보관함 저장순 정렬)
 >
 > 이 문서를 고칠 때는 **반드시 코드를 먼저 읽고** 문서를 맞추세요. 문서와 코드가 어긋나면 코드가 진실입니다.
 
@@ -27,7 +28,7 @@ ML Kit OCR + 픽셀 분석으로 읽고, **개체값(IV)**·리그별 순위·�
 | --- | --- |
 | 앱 이름 | `포고 개체값 도우미` (`res/values/strings.xml` → `app_name`) |
 | 패키지 / namespace / applicationId | `com.pogoivoverlay` |
-| 현재 버전 | `versionName = "3.1.0"`, `versionCode = 8` (`app/build.gradle.kts`, 루트 `version.json`) |
+| 현재 버전 | `versionName = "3.2.0"`, `versionCode = 9` (`app/build.gradle.kts`, 루트 `version.json`) |
 | SDK | `minSdk 26`, `targetSdk 34`, `compileSdk 34` |
 | 언어/툴체인 | Kotlin 1.9.24, AGP 8.5.2, Gradle 8.7, JDK 17 |
 | 화면 구성 | Material `TabLayout` 3탭 — `홈` / `보관함 · 비교` / `설정` |
@@ -37,7 +38,7 @@ ML Kit OCR + 픽셀 분석으로 읽고, **개체값(IV)**·리그별 순위·�
 | 도감 데이터 | `assets/pokemon_db.json` — **1,754종/폼**, 도감번호 1~1025 |
 | 기본 랭킹 데이터 | `assets/rankings_default.json` — 슈퍼 1,157 / 하이퍼 853 / 마스터 410종 (`updated: 2026-12-16`) |
 | 레거시 데이터 | `LegacyMoveDatabase.kt` — **71종** 특전기술·진화 보류 안내 내장 |
-| 단위 테스트 | **121개** (`app/src/test/java/com/pogoivoverlay/`, 13개 파일) |
+| 단위 테스트 | **129개** (`app/src/test/java/com/pogoivoverlay/`, 14개 파일) |
 
 ### 1.2 핵심 기능 목록
 
@@ -82,10 +83,10 @@ ML Kit OCR + 픽셀 분석으로 읽고, **개체값(IV)**·리그별 순위·�
 
 ```json
 {
-  "versionCode": 8,
-  "versionName": "3.1.0",
+  "versionCode": 9,
+  "versionName": "3.2.0",
   "apkUrl": "https://github.com/LunchKim-kr/pogo-iv-overlay/releases/download/latest-build/app-debug.apk",
-  "notes": "v3.1.0: 저장된 포켓몬 자동 인식 배너(설정 ON/OFF·드래그 가능) 및 스캔 카드 내 보관함 비교 표시 추가"
+  "notes": "v3.2.0: 갤럭시 폴드 2·3분할 자동 감지 및 수동 스캔 영역 지정, 반짝반짝 포켓몬 인식(모래 50% 할인), 20년 이전 포획 연도 인식·보호, 보관함 저장순 정렬 추가"
 }
 ```
 
@@ -175,7 +176,8 @@ JVM 단위 테스트가 클래스패스에서 `pokemon_db.json` / `rankings_defa
 | `OverlayService.kt` | 1,865 | 포그라운드 서비스 + MediaProjection + `VirtualDisplay`/`ImageReader`, FAB(즉시 복구)·결과 카드(루트 드래그·미니 모드·경고/보관함 비교)·**자동 인식 배너**(1.2초 감시)·이름/쇼케이스 입력 창, `overlay_ui_prefs` 위치 기억 | 예 | ✗ |
 | `IvAnalyzer.kt` | 492 | 캡처 1장 분석 + **초경량 상단 OCR(`quickScanIdentity`)**: ML Kit 한/영 OCR, 480px 축소 버퍼 1회 생성 재사용(그림자/정화/맥스/이로치), CP·타입·키/몸무게·사이즈 파싱 | 예(Bitmap/ML Kit) | ✗ |
 | `VisualFeatureDetector.kt` | 647 | 순수 픽셀·텍스트 판정: 그림자(보라 하늘+정화 버튼+측면 오라+`화풀이`), 정화(`정화된`/`은혜갚기`), 다이맥스/거다이맥스(OCR+마젠타 배경), 이로치 대표색, 특별/로케이션 배경, 한국어 타입 | ✗ | ✓ `VisualFeatureDetectorTest`(25) |
-| `BarDetector.kt` | 516 | 순수 픽셀 IV 막대 감지. 화이트 카드 3×5 셀 주 전략, 다크 카드 폴백 | ✗ | ✓ `BarDetectorTest`(5) |
+| `ScreenRegionDetector.kt` | - | 갤럭시 폴드 2·3분할 경계선 재귀 탐지, 수동 영역(`NormalizedRect`), 자기 앱 UI 배제 | ✗ | ✓ `ScreenRegionDetectorTest`(3) |
+| `BarDetector.kt` | 516 | 순수 픽셀 IV 막대 감지. 화이트 카드 3×5 셀 주 전략(분할 창 비율 여유 확대), 다크 카드 폴백 | ✗ | ✓ `BarDetectorTest`(5) |
 | `PokemonEvaluator.kt` | 1,170 | `PokemonMeta`, `MetaRankInfo`, `League`, `LeagueStat`, `CandidateResult`, **`PokemonDatabase`**(로딩/매칭/폼/진화), `RecommendationType`, `Evaluation`, **`PokemonEvaluator`**(정밀 판정·CP 함정·그림자 보정·특수개체 보호·레거시 안내) | 부분(`ensureLoaded(Context)`만) | ✓ `PokemonDatabaseTest`(22), `PokemonEvaluatorTest`(12) |
 | `IvRankCalculator.kt` | 200 | CPM 표(101개, Lv 1.0~51.0), CP 공식, 4,096 스프레드 Stat Product 순위·최적 레벨/CP·**CP 상한 함정(`isCpCapTrap`)**·**XL 종(`isXlSpecies`)** | ✗ | ✓ `IvRankCalculatorTest`(6) |
 | `LegacyMoveDatabase.kt` | 162 | 특전기술(레거시) 필수 **71종** DB 및 미진화 단계 진화 보류/시기 안내 | ✗ | ✓ `LegacyMoveDatabaseTest`(4) |
@@ -518,7 +520,7 @@ XXL 보너스   = 178 (사이즈 태그가 XXL일 때만)
 | `filesDir/pvpoke_rankings_cache.json` | 내려받은 PvPoke 랭킹 | `RankingUpdater.CACHE_FILE` |
 | `cacheDir/updates/pogo-iv-overlay-update.apk` | 다운로드한 업데이트 APK | `AppUpdater.updateFile()` |
 | SharedPreferences `evaluator_settings` | 추천 기준선 + 오버레이/인식 옵션 10개 값 | `EvaluatorSettings` |
-| SharedPreferences `overlay_ui_prefs` | FAB(`fab_x/y`)·결과 카드(`card_x/y`)·자동 배너(`banner_x/y`) 위치 | `OverlayService` |
+| SharedPreferences `overlay_ui_prefs` | FAB(`fab_x/y`)·결과 카드(`card_x/y`)·자동 배너(`banner_x/y`) 위치 + 수동 스캔 영역(`scan_region`) | `OverlayService` |
 | SharedPreferences `pogo_app_updater` | `last_check`(업데이트 확인 시각) | `AppUpdater.PREFS` |
 | SharedPreferences `pogo_ranking_updater` | `last_attempt`, `last_message` | `RankingUpdater.PREFS` |
 
@@ -637,7 +639,7 @@ v2.2.2 커밋 `c6f9b26`의 CI(run `49965556687`)와 이 문서를 추가한 커�
 
 ## 10. 인수인계 요약 (TL;DR)
 
-- **앱**: `com.pogoivoverlay`, **v3.1.0(code 8)**, Kotlin/AGP 8.5.2/Gradle 8.7/JDK 17, minSdk 26/target 34.
+- **앱**: `com.pogoivoverlay`, **v3.2.0(code 9)**, Kotlin/AGP 8.5.2/Gradle 8.7/JDK 17, minSdk 26/target 34.
 - **구조**: `MainActivity`(3탭: 홈/보관함·비교/설정) + `OverlayService`(캡처·FAB 즉시 복구·루트 드래그 카드·자동 인식 배너) + `IvAnalyzer`(전체/경량 상단 OCR)
   + 순수 로직(`VisualFeatureDetector`, `BarDetector`, `IvRankCalculator`, `ShowcaseCalculator`, `LegacyMoveDatabase`, `PowerUpCalculator`, `PokemonComparator`, `EvaluatorSettings`, `HistoryRepository`, `RankingUpdater`, `AppUpdater` 순수 부분)
   + `PokemonEvaluator.kt`(`PokemonDatabase` 포함).

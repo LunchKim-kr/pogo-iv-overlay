@@ -56,4 +56,12 @@ class PowerUpCalculatorTest {
         assertTrue(longName.length <= 12)
         assertTrue(longName.endsWith("G★"))
     }
+
+    @Test
+    fun luckyDiscountHalvesStardustCost() {
+        val normal = PowerUpCalculator.costBetween(20.0, 40.0, isLucky = false)
+        val lucky = PowerUpCalculator.costBetween(20.0, 40.0, isLucky = true)
+        assertEquals(normal.stardust / 2, lucky.stardust)
+        assertEquals(normal.candy, lucky.candy)
+    }
 }

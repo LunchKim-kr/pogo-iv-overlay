@@ -26,6 +26,21 @@
             android:textStyle="bold" />
 
         <TextView
+            android:id="@+id/tvSplitBadge"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginEnd="4dp"
+            android:background="@drawable/bg_league_box"
+            android:paddingStart="6dp"
+            android:paddingTop="2dp"
+            android:paddingEnd="6dp"
+            android:paddingBottom="2dp"
+            android:text="📐 분할"
+            android:textColor="#FF81D4FA"
+            android:textSize="10sp"
+            android:visibility="gone" />
+
+        <TextView
             android:id="@+id/btnToggleMini"
             android:layout_width="wrap_content"
             android:layout_height="28dp"
@@ -171,6 +186,38 @@
                     android:paddingEnd="8dp"
                     android:paddingBottom="4dp"
                     android:text="@string/chip_shiny_off"
+                    android:textColor="#FFE8E8EE"
+                    android:textSize="11sp" />
+
+                <TextView
+                    android:id="@+id/chipLucky"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="5dp"
+                    android:background="@drawable/bg_chip_off"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:paddingStart="8dp"
+                    android:paddingTop="4dp"
+                    android:paddingEnd="8dp"
+                    android:paddingBottom="4dp"
+                    android:text="@string/chip_lucky_off"
+                    android:textColor="#FFE8E8EE"
+                    android:textSize="11sp" />
+
+                <TextView
+                    android:id="@+id/chipOldCatch"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="5dp"
+                    android:background="@drawable/bg_chip_off"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:paddingStart="8dp"
+                    android:paddingTop="4dp"
+                    android:paddingEnd="8dp"
+                    android:paddingBottom="4dp"
+                    android:text="@string/chip_old_catch_off"
                     android:textColor="#FFE8E8EE"
                     android:textSize="11sp" />
 

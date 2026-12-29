@@ -54,6 +54,14 @@ class IvAnalyzer : AutoCloseable {
         val isDynamax: Boolean = false,
         val isGigantamax: Boolean = false,
         val maxFromVisual: Boolean = false,
+        /** 🌟 반짝반짝 포켓몬. */
+        val isLucky: Boolean = false,
+        val luckyFromVisual: Boolean = false,
+        /** 📅 포획 연도 및 20년 이전(기준 연도 이하) 오래된 포획 여부. */
+        val catchYear: Int? = null,
+        val isOldCatch: Boolean = false,
+        /** 분할 화면에서 인식된 패널 좌표(전체 화면이면 null). */
+        val detectedPaneRect: ScreenRegionDetector.PaneRect? = null,
         /** 화면에서 읽은 한국어 타입 id(예: ["grass", "poison"]). */
         val typeIds: List<String> = emptyList(),
         /** 화면에서 읽은 개체 키(m) / 몸무게(kg) / 사이즈 배지(XXL·XL·XS·XXS). */
@@ -108,6 +116,7 @@ class IvAnalyzer : AutoCloseable {
         val formHint = VisualFeatureDetector.regionFormIn(allText)
         val typeIds = parseTypes(allLines, bitmap.height)
         val shinyFromOcr = VisualFeatureDetector.shinyKeywordIn(allText)
+        val luckyFromOcr = VisualFeatureDetector.luckyKeywordIn(allText)
         val backgroundFromOcr = VisualFeatureDetector.specialBackgroundKeywordIn(allText)
         val purifiedFromOcr = VisualFeatureDetector.purifiedKeywordIn(allText)
         val shadowFromOcr = VisualFeatureDetector.shadowKeywordIn(allText)
@@ -126,6 +135,14 @@ class IvAnalyzer : AutoCloseable {
         val purifiedResult = VisualFeatureDetector.detectPurified(purifiedFromOcr, isShadow)
         val isPurified = purifiedResult.detected
 
+        val luckyVisual = if (smallFrame != null) {
+            VisualFeatureDetector.detectLucky(smallFrame.pixels, smallFrame.width, smallFrame.height, luckyFromOcr, isShadow)
+        } else {
+            VisualFeatureDetector.LuckyResult(luckyFromOcr, if (luckyFromOcr) 1.0 else 0.0, 0.0, luckyFromOcr)
+        }
+        val isLucky = luckyFromOcr || luckyVisual.detected
+        val luckyFromVisual = !luckyFromOcr && luckyVisual.detected
+
         val maxResult = if (smallFrame != null) {
             VisualFeatureDetector.detectMaxForm(smallFrame.pixels, smallFrame.width, smallFrame.height, dynamaxFromOcr, gigantamaxFromOcr)
         } else {
@@ -135,6 +152,8 @@ class IvAnalyzer : AutoCloseable {
         val isGigantamax = maxResult.isGigantamax
 
         val lineNames = allLines.map { it.text }
+        val catchYear = VisualFeatureDetector.parseCatchYear(allText, lineNames)
+        val isOldCatch = EvaluatorSettings.current().isOldCatchYear(catchYear)
         val meta = PokemonDatabase.findByNameLines(lineNames, formHint, typeIds, isShadow)
             ?: PokemonDatabase.findByName(allText)?.let { m ->
                 var picked = if (formHint != null) PokemonDatabase.formByLabel(m, formHint) ?: m else m
@@ -197,6 +216,10 @@ class IvAnalyzer : AutoCloseable {
             isDynamax = isDynamax,
             isGigantamax = isGigantamax,
             maxFromVisual = maxResult.fromVisual,
+            isLucky = isLucky,
+            luckyFromVisual = luckyFromVisual,
+            catchYear = catchYear,
+            isOldCatch = isOldCatch,
             typeIds = typeIds,
             heightM = heightM,
             weightKg = weightKg,
@@ -205,6 +228,152 @@ class IvAnalyzer : AutoCloseable {
             showcase = showcase,
             visualNote = note
         )
+    }
+
+    /**
+     * 갤럭시 폴드 등 2·3분할 화면 대응 분석:
+     * 1) 사용자 지정 영역([customRect])이 있으면 해당 영역만 크롭해 분석.
+     * 2) 없으면 화면 픽셀에서 분할선을 자동 탐지하고, IV 버튼 위치 우선 순으로 각 창을 분석.
+     * 3) 자기 앱 UI 창은 배제하고 막대+이름/CP가 잡힌 포켓몬 GO 창 결과를 돌려준다.
+     */
+    fun analyzeWithSplitSupport(
+        fullBitmap: Bitmap,
+        customRect: ScreenRegionDetector.NormalizedRect?,
+        fabCenterX: Int?,
+        fabCenterY: Int?
+    ): Analysis {
+        val w = fullBitmap.width
+        val h = fullBitmap.height
+        if (customRect != null && !customRect.isFullScreen()) {
+            val pane = customRect.toPaneRect(w, h)
+            val cropped = cropPane(fullBitmap, pane) ?: return analyze(fullBitmap)
+            return try {
+                analyze(cropped).copy(detectedPaneRect = pane)
+            } finally {
+                if (cropped !== fullBitmap && !cropped.isRecycled) cropped.recycle()
+            }
+        }
+
+        val panes = detectPanesOnBitmap(fullBitmap)
+        val candidates = if (panes.size >= 2) {
+            ScreenRegionDetector.orderCandidatesForTap(panes, fabCenterX, fabCenterY)
+        } else {
+            val unfolded = ScreenRegionDetector.fallbackPanesIfUnfolded(w, h)
+            if (unfolded.isNotEmpty()) {
+                val base = analyze(fullBitmap)
+                if (base.barsDetected && (base.meta != null || base.cp != null) && !ScreenRegionDetector.isOwnAppText(base.fullText)) {
+                    return base
+                }
+                ScreenRegionDetector.orderCandidatesForTap(unfolded, fabCenterX, fabCenterY)
+            } else {
+                return analyze(fullBitmap)
+            }
+        }
+
+        var best: Analysis? = null
+        var bestScore = -1
+        for (pane in candidates) {
+            val cropped = cropPane(fullBitmap, pane) ?: continue
+            val res = try {
+                analyze(cropped).copy(detectedPaneRect = pane)
+            } finally {
+                if (cropped !== fullBitmap && !cropped.isRecycled) cropped.recycle()
+            }
+            if (ScreenRegionDetector.isOwnAppText(res.fullText)) continue
+            if (res.barsDetected && (res.meta != null || res.cp != null)) {
+                return res
+            }
+            val score = (if (res.barsDetected) 4 else 0) +
+                (if (res.meta != null) 3 else 0) +
+                (if (res.cp != null) 2 else 0) +
+                (if (res.ocrOk) 1 else 0)
+            if (score > bestScore) {
+                bestScore = score
+                best = res
+            }
+        }
+        return best ?: analyze(fullBitmap)
+    }
+
+    /** 자동 인식 배너용 분할 화면 대응 경량 OCR. */
+    fun quickScanIdentityWithSplitSupport(
+        fullBitmap: Bitmap,
+        candidateCps: Set<Int>,
+        customRect: ScreenRegionDetector.NormalizedRect?,
+        lastPaneRect: ScreenRegionDetector.PaneRect?
+    ): Pair<QuickIdentity, ScreenRegionDetector.PaneRect?>? {
+        if (candidateCps.isEmpty()) return null
+        val w = fullBitmap.width
+        val h = fullBitmap.height
+        if (customRect != null && !customRect.isFullScreen()) {
+            val pane = customRect.toPaneRect(w, h)
+            val cropped = cropPane(fullBitmap, pane) ?: return null
+            return try {
+                quickScanIdentity(cropped, candidateCps)?.let { it to pane }
+            } finally {
+                if (cropped !== fullBitmap && !cropped.isRecycled) cropped.recycle()
+            }
+        }
+
+        if (lastPaneRect != null && lastPaneRect.width >= 80 && lastPaneRect.height >= 80 &&
+            lastPaneRect.right <= w && lastPaneRect.bottom <= h
+        ) {
+            val cropped = cropPane(fullBitmap, lastPaneRect)
+            if (cropped != null) {
+                val quick = try {
+                    quickScanIdentity(cropped, candidateCps)
+                } finally {
+                    if (cropped !== fullBitmap && !cropped.isRecycled) cropped.recycle()
+                }
+                if (quick != null) return quick to lastPaneRect
+            }
+        }
+
+        val panes = detectPanesOnBitmap(fullBitmap)
+        if (panes.size <= 1) {
+            return quickScanIdentity(fullBitmap, candidateCps)?.let { it to null }
+        }
+        for (pane in panes) {
+            val cropped = cropPane(fullBitmap, pane) ?: continue
+            val quick = try {
+                quickScanIdentity(cropped, candidateCps)
+            } finally {
+                if (cropped !== fullBitmap && !cropped.isRecycled) cropped.recycle()
+            }
+            if (quick != null) return quick to pane
+        }
+        return null
+    }
+
+    private fun detectPanesOnBitmap(bitmap: Bitmap): List<ScreenRegionDetector.PaneRect> {
+        val w = bitmap.width
+        val h = bitmap.height
+        val frame = extractSmallFrame(bitmap, 360) ?: return listOf(ScreenRegionDetector.PaneRect(0, 0, w, h))
+        val smallPanes = ScreenRegionDetector.detectSplitPanes(frame.pixels, frame.width, frame.height)
+        if (smallPanes.size <= 1) return listOf(ScreenRegionDetector.PaneRect(0, 0, w, h))
+        val sx = w.toFloat() / frame.width
+        val sy = h.toFloat() / frame.height
+        return smallPanes.map { p ->
+            ScreenRegionDetector.PaneRect(
+                left = (p.left * sx).toInt().coerceIn(0, w - 1),
+                top = (p.top * sy).toInt().coerceIn(0, h - 1),
+                right = (p.right * sx).toInt().coerceIn(1, w),
+                bottom = (p.bottom * sy).toInt().coerceIn(1, h)
+            )
+        }
+    }
+
+    private fun cropPane(bitmap: Bitmap, pane: ScreenRegionDetector.PaneRect): Bitmap? {
+        val l = pane.left.coerceIn(0, (bitmap.width - 1).coerceAtLeast(0))
+        val t = pane.top.coerceIn(0, (bitmap.height - 1).coerceAtLeast(0))
+        val cw = (pane.right - l).coerceIn(1, bitmap.width - l)
+        val ch = (pane.bottom - t).coerceIn(1, bitmap.height - t)
+        if (cw < 40 || ch < 40) return null
+        return try {
+            Bitmap.createBitmap(bitmap, l, t, cw, ch)
+        } catch (_: Throwable) {
+            null
+        }
     }
 
     /**

@@ -50,6 +50,11 @@ data class HistoryEntry(
     val isDynamax: Boolean = false,
     /** 🔥 거다이맥스 표시. */
     val isGigantamax: Boolean = false,
+    /** 🌟 반짝반짝 포켓몬 표시. */
+    val isLucky: Boolean = false,
+    /** 📅 포획 연도 및 20년 이전(오래된 포획) 여부. */
+    val catchYear: Int? = null,
+    val isOldCatch: Boolean = false,
     /** CP 상한 함정 여부(슈퍼/하이퍼). */
     val greatCpTrap: Boolean = false,
     val ultraCpTrap: Boolean = false,
@@ -77,6 +82,14 @@ data class HistoryEntry(
             } else if (isDynamax) {
                 if (isNotEmpty()) append(" · ")
                 append("⚡ 다이맥스")
+            }
+            if (isLucky) {
+                if (isNotEmpty()) append(" · ")
+                append("🌟 반짝")
+            }
+            if (isOldCatch) {
+                if (isNotEmpty()) append(" · ")
+                append(catchYear?.let { "📅 ${it}년" } ?: "📅 ~2020")
             }
             if (isShiny) {
                 if (isNotEmpty()) append(" · ")
@@ -135,6 +148,7 @@ object HistoryRepository {
             val existing = entries[dupIdx]
             val merged = entry.copy(
                 id = existing.id,
+                timestamp = existing.timestamp,
                 showcaseScore = entry.showcaseScore ?: existing.showcaseScore
             )
             entries.removeAt(dupIdx)
@@ -159,7 +173,9 @@ object HistoryRepository {
             a.hasBackground == b.hasBackground &&
             a.isPurified == b.isPurified &&
             a.isDynamax == b.isDynamax &&
-            a.isGigantamax == b.isGigantamax
+            a.isGigantamax == b.isGigantamax &&
+            a.isLucky == b.isLucky &&
+            a.isOldCatch == b.isOldCatch
     }
 
     @Synchronized
@@ -228,7 +244,10 @@ object HistoryRepository {
         showcaseScore: Int? = null,
         isPurified: Boolean = eval.isPurified,
         isDynamax: Boolean = eval.isDynamax,
-        isGigantamax: Boolean = eval.isGigantamax
+        isGigantamax: Boolean = eval.isGigantamax,
+        isLucky: Boolean = eval.isLucky,
+        catchYear: Int? = eval.catchYear,
+        isOldCatch: Boolean = eval.isOldCatch
     ): HistoryEntry {
         val great = eval.great
         val ultra = eval.ultra
@@ -269,6 +288,9 @@ object HistoryRepository {
             isPurified = isPurified,
             isDynamax = isDynamax,
             isGigantamax = isGigantamax,
+            isLucky = isLucky,
+            catchYear = catchYear,
+            isOldCatch = isOldCatch,
             greatCpTrap = great?.ivRank?.isCpCapTrap ?: false,
             ultraCpTrap = ultra?.ivRank?.isCpCapTrap ?: false,
             familyKey = meta?.familyId ?: meta?.baseKo,
@@ -318,6 +340,9 @@ object HistoryRepository {
             o.put("isPurified", e.isPurified)
             o.put("isDynamax", e.isDynamax)
             o.put("isGigantamax", e.isGigantamax)
+            o.put("isLucky", e.isLucky)
+            o.put("catchYear", e.catchYear ?: JSONObject.NULL)
+            o.put("isOldCatch", e.isOldCatch)
             o.put("greatCpTrap", e.greatCpTrap)
             o.put("ultraCpTrap", e.ultraCpTrap)
             o.put("familyKey", e.familyKey ?: JSONObject.NULL)
@@ -372,6 +397,9 @@ object HistoryRepository {
                         isPurified = o.optBoolean("isPurified", false),
                         isDynamax = o.optBoolean("isDynamax", false),
                         isGigantamax = o.optBoolean("isGigantamax", false),
+                        isLucky = o.optBoolean("isLucky", false),
+                        catchYear = o.intOrNull("catchYear"),
+                        isOldCatch = o.optBoolean("isOldCatch", false),
                         greatCpTrap = o.optBoolean("greatCpTrap", false),
                         ultraCpTrap = o.optBoolean("ultraCpTrap", false),
                         familyKey = o.stringOrNull("familyKey"),

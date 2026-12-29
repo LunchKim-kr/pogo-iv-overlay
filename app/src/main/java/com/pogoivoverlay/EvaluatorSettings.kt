@@ -23,8 +23,11 @@ data class EvaluatorConfig(
     val enableColorShinyDetection: Boolean = DEFAULT_ENABLE_COLOR_SHINY,
     val miniCardMode: Boolean = DEFAULT_MINI_CARD_MODE,
     val longPressStopsOverlay: Boolean = DEFAULT_LONG_PRESS_STOPS,
-    val autoRecognizeSaved: Boolean = DEFAULT_AUTO_RECOGNIZE_SAVED
+    val autoRecognizeSaved: Boolean = DEFAULT_AUTO_RECOGNIZE_SAVED,
+    val oldCatchMaxYear: Int = DEFAULT_OLD_CATCH_MAX_YEAR
 ) {
+    /** 오래된 포획(확정 반짝반짝 교환 보호 대상) 연도인지. */
+    fun isOldCatchYear(year: Int?): Boolean = year != null && year in 2016..oldCatchMaxYear
     /** 고개체 기준선을 0..1 비율로. */
     val minHighIvFraction: Double get() = minHighIvPercent / 100.0
 
@@ -55,6 +58,7 @@ data class EvaluatorConfig(
         const val DEFAULT_MINI_CARD_MODE = false
         const val DEFAULT_LONG_PRESS_STOPS = false
         const val DEFAULT_AUTO_RECOGNIZE_SAVED = true
+        const val DEFAULT_OLD_CATCH_MAX_YEAR = 2020
 
         /** 티어 문자열 순서(S가 가장 높음). 알 수 없는 값은 9. */
         fun tierRank(tier: String): Int = PokemonDatabase.tierOrder(tier)
@@ -91,10 +95,12 @@ object EvaluatorSettings {
     const val KEY_MINI_CARD = "miniCardMode"
     const val KEY_LONG_PRESS_STOPS = "longPressStopsOverlay"
     const val KEY_AUTO_RECOGNIZE_SAVED = "autoRecognizeSaved"
+    const val KEY_OLD_CATCH_YEAR = "oldCatchMaxYear"
 
     val HIGH_IV_OPTIONS: List<Int> = listOf(70, 75, 80, 82, 85, 87, 89, 91, 93, 96, 98, 100)
     val PVP_RANK_OPTIONS: List<Int> = listOf(20, 50, 100, 200, 300, 500)
     val PVP_STAT_PCT_OPTIONS: List<Double> = listOf(95.0, 96.5, 97.0, 98.0, 99.0)
+    val OLD_CATCH_YEAR_OPTIONS: List<Int> = listOf(2018, 2019, 2020, 2021)
     val TIER_OPTIONS: List<String> = listOf("S", "A", "B", "C", TIER_ALL)
 
     const val MIN_HIGH_IV = 70
@@ -110,7 +116,8 @@ object EvaluatorSettings {
         KEY_COLOR_SHINY,
         KEY_MINI_CARD,
         KEY_LONG_PRESS_STOPS,
-        KEY_AUTO_RECOGNIZE_SAVED
+        KEY_AUTO_RECOGNIZE_SAVED,
+        KEY_OLD_CATCH_YEAR
     )
 
     @Volatile
@@ -161,8 +168,13 @@ object EvaluatorSettings {
         enableColorShinyDetection = config.enableColorShinyDetection,
         miniCardMode = config.miniCardMode,
         longPressStopsOverlay = config.longPressStopsOverlay,
-        autoRecognizeSaved = config.autoRecognizeSaved
+        autoRecognizeSaved = config.autoRecognizeSaved,
+        oldCatchMaxYear = clampOldCatchYear(config.oldCatchMaxYear)
     )
+
+    fun clampOldCatchYear(year: Int): Int =
+        if (year in OLD_CATCH_YEAR_OPTIONS) year
+        else OLD_CATCH_YEAR_OPTIONS.minByOrNull { abs(it - year) } ?: EvaluatorConfig.DEFAULT_OLD_CATCH_MAX_YEAR
 
     fun clampPercent(value: Int): Int = value.coerceIn(MIN_HIGH_IV, MAX_HIGH_IV)
 
@@ -194,7 +206,8 @@ object EvaluatorSettings {
         KEY_COLOR_SHINY to config.enableColorShinyDetection.toString(),
         KEY_MINI_CARD to config.miniCardMode.toString(),
         KEY_LONG_PRESS_STOPS to config.longPressStopsOverlay.toString(),
-        KEY_AUTO_RECOGNIZE_SAVED to config.autoRecognizeSaved.toString()
+        KEY_AUTO_RECOGNIZE_SAVED to config.autoRecognizeSaved.toString(),
+        KEY_OLD_CATCH_YEAR to config.oldCatchMaxYear.toString()
     )
 
     /** SharedPreferences 문자열 맵 -> 기준선. 없거나 깨진 값은 기본값으로 대체한다. */
@@ -210,6 +223,7 @@ object EvaluatorSettings {
         val miniCard = map[KEY_MINI_CARD]?.trim()?.toBooleanStrictOrNull() ?: def.miniCardMode
         val longPress = map[KEY_LONG_PRESS_STOPS]?.trim()?.toBooleanStrictOrNull() ?: def.longPressStopsOverlay
         val autoSaved = map[KEY_AUTO_RECOGNIZE_SAVED]?.trim()?.toBooleanStrictOrNull() ?: def.autoRecognizeSaved
+        val oldYear = map[KEY_OLD_CATCH_YEAR]?.trim()?.toIntOrNull() ?: def.oldCatchMaxYear
         return EvaluatorConfig(
             minHighIvPercent = clampPercent(percent),
             maxPvpRank = clampPvpRank(rank),
@@ -220,7 +234,8 @@ object EvaluatorSettings {
             enableColorShinyDetection = colorShiny,
             miniCardMode = miniCard,
             longPressStopsOverlay = longPress,
-            autoRecognizeSaved = autoSaved
+            autoRecognizeSaved = autoSaved,
+            oldCatchMaxYear = clampOldCatchYear(oldYear)
         )
     }
 
@@ -238,7 +253,7 @@ object EvaluatorSettings {
             append("• 레이드: ").append(raidTier).append('\n')
             append(
                 if (c.protectShinyAndBackground) {
-                    "• 특수개체(이로치·배경·다이맥스·거다이) 보호 ON"
+                    "• 특수개체(이로치·반짝·~${c.oldCatchMaxYear}년·배경·맥스) 보호 ON"
                 } else {
                     "• 특수개체 보호 OFF (저개체 박사행 추천 가능)"
                 }
