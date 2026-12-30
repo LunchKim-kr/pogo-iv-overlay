@@ -1,6 +1,6 @@
 {
-  "versionCode": 9,
-  "versionName": "3.2.0",
+  "versionCode": 10,
+  "versionName": "3.3.0",
   "apkUrl": "https://github.com/LunchKim-kr/pogo-iv-overlay/releases/download/latest-build/app-debug.apk",
-  "notes": "v3.2.0: 갤럭시 폴드 2·3분할 자동 감지 및 수동 스캔 영역 지정, 반짝반짝 포켓몬 인식(모래 50% 할인), 20년 이전 포획 연도 인식·보호, 보관함 저장순 정렬 추가"
+  "notes": "v3.3.0: 그림자·다이맥스 상호배타 분리 및 사용자 수정 자동 보존, 의상 포켓몬 인식/보호, 파이리·리자드 등 진화체 인식 개선(사탕/메가에너지 필터·평가 말풍선·CP 타당성), 분할화면 CP 2.2x 업스케일·고대비 OCR 강화, 메가진화 보유 개체 분류/폼 칩 추가"
 }

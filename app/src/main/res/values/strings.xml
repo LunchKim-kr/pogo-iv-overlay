@@ -62,6 +62,7 @@
     <string name="card_ocr_failed">⚠️ 글자 인식 실패 · 이름을 직접 선택해 주세요</string>
     <string name="card_shiny_color">✨ 색상으로 이로치 추정 · 다르면 칩으로 변경</string>
     <string name="card_merged_duplicate">동일 개체 기록을 갱신했어요</string>
+    <string name="card_restored_manual_edit">💾 이전에 수정 저장한 설정을 불러왔어요</string>
 
     <!-- 이름 선택 -->
     <string name="picker_title">✏️ 포켓몬 이름 변경</string>
@@ -108,7 +109,7 @@
     <string name="threshold_pvp_stat_pct">배틀리그 최소 효율: %1$.1f%%</string>
     <string name="threshold_pvp_tier">배틀리그 메타 최소 티어</string>
     <string name="threshold_raid_tier">레이드 최소 티어</string>
-    <string name="threshold_protect">특수개체(이로치·반짝·구년산·배경·맥스) 보호</string>
+    <string name="threshold_protect">특수개체(이로치·의상·메가·반짝·구년산·배경·맥스) 보호</string>
     <string name="threshold_old_catch_year">반짝교환 보호 포획 연도</string>
     <string name="btn_reset_thresholds">기본값 복원</string>
     <string name="toast_thresholds_reset">판정 기준선을 기본값으로 되돌렸어요</string>
@@ -180,6 +181,10 @@
     <string name="chip_gigantamax_on">🔥 거다이 ✓</string>
     <string name="chip_purified_off">💫 정화</string>
     <string name="chip_purified_on">💫 정화 ✓</string>
+    <string name="chip_mega_off">🧬 메가</string>
+    <string name="chip_mega_on">🧬 메가 ✓</string>
+    <string name="chip_costume_off">🎀 의상</string>
+    <string name="chip_costume_on">🎀 의상 ✓</string>
     <string name="chip_lucky_off">🌟 반짝</string>
     <string name="chip_lucky_on">🌟 반짝 ✓</string>
     <string name="chip_old_catch_off">📅 ~2020</string>
@@ -200,6 +205,10 @@
     <string name="toast_gigantamax_off">거다이맥스 표시 OFF</string>
     <string name="toast_purified_on">💫 정화됨 표시 ON</string>
     <string name="toast_purified_off">정화됨 표시 OFF</string>
+    <string name="toast_mega_on">🧬 메가진화 보유 표시 ON</string>
+    <string name="toast_mega_off">메가진화 보유 표시 OFF</string>
+    <string name="toast_costume_on">🎀 의상 포켓몬 표시 ON</string>
+    <string name="toast_costume_off">의상 포켓몬 표시 OFF</string>
 
     <!-- 쇼케이스 -->
     <string name="showcase_unknown">🏆 쇼케이스: 탭하여 키·몸무게 입력</string>

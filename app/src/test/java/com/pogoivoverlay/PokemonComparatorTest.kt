@@ -159,4 +159,21 @@ class PokemonComparatorTest {
         assertEquals(PokemonComparator.KeepRole.TRADE_CANDIDATE, roles[3L])
         assertEquals(0, oldest.first().transferCount)
     }
+
+    @Test
+    fun megaEvolvedAndCostumeAreProtectedWithProperRoles() {
+        val list = listOf(
+            entry(1, "charizard", "리자몽", 2800, 15, 15, 14, "FAMILY_CHARMANDER"),
+            entry(2, "charizard", "리자몽", 2400, 11, 10, 10, "FAMILY_CHARMANDER").copy(isMegaEvolved = true),
+            entry(3, "charmander", "파이리", 500, 5, 5, 5, "FAMILY_CHARMANDER").copy(isCostume = true)
+        )
+        val group = PokemonComparator.groupAndCompare(list, groupByFamily = true).first()
+        val roles = group.items.associate { it.entry.id to it.role }
+        assertEquals(PokemonComparator.KeepRole.RAID_PRIMARY, roles[1L])
+        assertEquals(PokemonComparator.KeepRole.MEGA_KEEP, roles[2L])
+        assertEquals(PokemonComparator.KeepRole.SPECIAL_KEEP, roles[3L])
+        assertTrue(group.items.first { it.entry.id == 2L }.tags.contains("🧬 메가"))
+        assertTrue(group.items.first { it.entry.id == 3L }.tags.contains("🎀 의상"))
+        assertEquals(0, group.transferCount)
+    }
 }

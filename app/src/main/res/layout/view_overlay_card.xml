@@ -285,6 +285,38 @@
                     android:textColor="#FFE8E8EE"
                     android:textSize="11sp" />
 
+                <TextView
+                    android:id="@+id/chipMega"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="5dp"
+                    android:background="@drawable/bg_chip_off"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:paddingStart="8dp"
+                    android:paddingTop="4dp"
+                    android:paddingEnd="8dp"
+                    android:paddingBottom="4dp"
+                    android:text="@string/chip_mega_off"
+                    android:textColor="#FFE8E8EE"
+                    android:textSize="11sp" />
+
+                <TextView
+                    android:id="@+id/chipCostume"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="5dp"
+                    android:background="@drawable/bg_chip_off"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:paddingStart="8dp"
+                    android:paddingTop="4dp"
+                    android:paddingEnd="8dp"
+                    android:paddingBottom="4dp"
+                    android:text="@string/chip_costume_off"
+                    android:textColor="#FFE8E8EE"
+                    android:textSize="11sp" />
+
                 <LinearLayout
                     android:id="@+id/formChips"
                     android:layout_width="wrap_content"

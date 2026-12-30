@@ -154,4 +154,19 @@ class PokemonEvaluatorTest {
         assertNotNull(oldCatch.oldCatchAdvice)
         assertTrue(oldCatch.oldCatchAdvice!!.contains("반짝반짝 교환용"))
     }
+
+    @Test
+    fun costumeAndMegaEvolvedAreProtectedFromTransfer() {
+        val meta = PokemonDatabase.findByKoreanName("피카츄")
+        val costume = PokemonEvaluator.evaluate(meta, 5, 5, 5, isCostume = true)
+        assertEquals(RecommendationType.SHINY_BACKGROUND, costume.type)
+        assertTrue(costume.headline.contains("의상"))
+        assertTrue(costume.rareBadge!!.contains("🎀 의상"))
+
+        val charizard = PokemonDatabase.findByKoreanName("리자몽")
+        val mega = PokemonEvaluator.evaluate(charizard, 10, 10, 10, isMegaEvolved = true)
+        assertEquals(RecommendationType.SHINY_BACKGROUND, mega.type)
+        assertTrue(mega.headline.contains("메가진화 보유"))
+        assertTrue(mega.rareBadge!!.contains("🧬 메가"))
+    }
 }

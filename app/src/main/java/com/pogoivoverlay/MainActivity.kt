@@ -532,7 +532,8 @@ class MainActivity : AppCompatActivity() {
             PokemonDatabase.normalizeName(e.name).contains(query) ||
                 PokemonDatabase.normalizeName(e.enName ?: "").contains(query) ||
                 PokemonDatabase.normalizeName(e.speciesId ?: "").contains(query) ||
-                PokemonDatabase.normalizeName(e.familyKey ?: "").contains(query)
+                PokemonDatabase.normalizeName(e.familyKey ?: "").contains(query) ||
+                PokemonDatabase.normalizeName(e.tagLine ?: "").contains(query)
         }
     }
 
@@ -622,6 +623,7 @@ class MainActivity : AppCompatActivity() {
         PokemonComparator.KeepRole.RAID_PRIMARY -> Triple(0xFFFFE082.toInt(), 0xFF3E2723.toInt(), 0xFF6D4C00.toInt())
         PokemonComparator.KeepRole.PVP_GREAT_BEST,
         PokemonComparator.KeepRole.PVP_ULTRA_BEST -> Triple(0xFFB3E5FC.toInt(), 0xFF01579B.toInt(), 0xFF0277BD.toInt())
+        PokemonComparator.KeepRole.MEGA_KEEP -> Triple(0xFFB2EBF2.toInt(), 0xFF004D40.toInt(), 0xFF00695C.toInt())
         PokemonComparator.KeepRole.SHADOW_KEEP -> Triple(0xFFE1BEE7.toInt(), 0xFF4A148C.toInt(), 0xFF6A1B9A.toInt())
         PokemonComparator.KeepRole.SPECIAL_KEEP,
         PokemonComparator.KeepRole.TRADE_CANDIDATE -> Triple(0xFFD1C4E9.toInt(), 0xFF311B92.toInt(), 0xFF4527A0.toInt())

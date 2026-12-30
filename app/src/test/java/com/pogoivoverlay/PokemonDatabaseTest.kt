@@ -313,4 +313,82 @@ class PokemonDatabaseTest {
             assertTrue("${m.speciesId} 대표색 거리 $dist", dist >= 50.0)
         }
     }
+
+    // ------------------------------------------------------------ v3.3.0 파이리/리자드/메가 폼 인식
+
+    @Test
+    fun charmeleonAndCharmanderAreNotConfusedByCandyOrMegaEnergy() {
+        val charmeleonLines = listOf(
+            "CP 982",
+            "리자드",
+            "파이리의 사탕",
+            "리자몽의 메가 에너지",
+            "진화",
+            "이 리자드(을)를 잡은 날과 장소는 2026-12-20, 서울."
+        )
+        assertEquals(
+            "charmeleon",
+            PokemonDatabase.findByNameRanked(
+                allLines = charmeleonLines,
+                nameBandLines = listOf("리자드", "파이리의 사탕"),
+                fullText = charmeleonLines.joinToString("\n"),
+                typeIds = listOf("fire"),
+                cp = 982
+            )?.speciesId
+        )
+
+        val charmanderLines = listOf(
+            "CP 512",
+            "파이리",
+            "파이리의 사탕",
+            "리자몽의 메가 에너지",
+            "진화",
+            "리자드"
+        )
+        assertEquals(
+            "charmander",
+            PokemonDatabase.findByNameRanked(
+                allLines = charmanderLines,
+                nameBandLines = listOf("파이리"),
+                fullText = charmanderLines.joinToString("\n"),
+                typeIds = listOf("fire"),
+                cp = 512
+            )?.speciesId
+        )
+
+        // 평가 말풍선 추출기
+        assertEquals(
+            "리자드",
+            PokemonDatabase.extractAppraisalBubbleName("이 리자드(을)를 잡은\n날과 장소는 2026-12-20.")
+        )
+        assertEquals(
+            "Charmeleon",
+            PokemonDatabase.extractAppraisalBubbleName("This Charmeleon was caught on Dec 20, 2026.")
+        )
+
+        // CP 상한 타당성: CP 1450은 파이리(Lv51 최대 ~1121) 불가 → 리자드 선택
+        assertEquals(
+            "charmeleon",
+            PokemonDatabase.findByNameRanked(
+                allLines = listOf("파이리 리자드"),
+                nameBandLines = listOf("파이리 리자드"),
+                fullText = "파이리 리자드",
+                typeIds = listOf("fire"),
+                cp = 1450
+            )?.speciesId
+        )
+    }
+
+    @Test
+    fun formOptionsIncludeMegaOnlyWhenRequested() {
+        val charizard = PokemonDatabase.findByKoreanName("리자몽")!!
+        val withMega = PokemonDatabase.formOptions(charizard, includeMega = true)
+        assertTrue(withMega.any { it.speciesId == "charizard_mega_x" })
+        assertTrue(withMega.any { it.speciesId == "charizard_mega_y" })
+        assertEquals("메가 X", PokemonDatabase.formChipLabelOf(withMega.first { it.speciesId == "charizard_mega_x" }))
+        assertEquals("메가 Y", PokemonDatabase.formChipLabelOf(withMega.first { it.speciesId == "charizard_mega_y" }))
+
+        val dragonite = PokemonDatabase.findByKoreanName("망나뇽")!!
+        assertTrue(PokemonDatabase.formOptions(dragonite).size <= 2)
+    }
 }

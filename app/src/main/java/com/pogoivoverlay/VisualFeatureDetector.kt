@@ -595,13 +595,14 @@ object VisualFeatureDetector {
         val magentaSkyFraction: Double
     )
 
-    /** 다이맥스/거다이맥스 판정: OCR 우선 + 상단 짙은 마젠타 맥스 배경 감지. */
+    /** 다이맥스/거다이맥스 판정: OCR 우선 + 상단 핫핑크·마젠타 맥스 배경 감지. */
     fun detectMaxForm(
         pixels: IntArray,
         width: Int,
         height: Int,
         ocrDynamax: Boolean,
-        ocrGigantamax: Boolean
+        ocrGigantamax: Boolean,
+        isShadowHint: Boolean = false
     ): MaxFormResult {
         if (ocrGigantamax) {
             return MaxFormResult(isDynamax = true, isGigantamax = true, fromVisual = false, magentaSkyFraction = 0.0)
@@ -628,8 +629,8 @@ object VisualFeatureDetector {
                     val g = (p shr 8) and 0xFF
                     val b = p and 0xFF
                     total++
-                    // 다이맥스/거다이맥스 상단의 짙은 마젠타/자홍빛 배경 특징
-                    if (r >= 135 && b >= 115 && g <= 95 && r - g >= 55 && b - g >= 40) {
+                    // 다이맥스/거다이맥스 상단의 핫핑크·자홍(R > B) 배경 특징 (보라 그림자 오라 B > R과 분리)
+                    if (r >= 150 && r > b + 5 && b >= 85 && g <= 95 && r - g >= 65 && b - g >= 25) {
                         hits++
                     }
                 }
@@ -638,13 +639,229 @@ object VisualFeatureDetector {
         scanBand(0.02, 0.25)
         scanBand(0.75, 0.98)
         val fraction = if (total > 0) hits.toDouble() / total else 0.0
-        val visualMax = fraction >= 0.35
+        val visualMax = !isShadowHint && fraction >= 0.42
         return MaxFormResult(
             isDynamax = visualMax,
             isGigantamax = false,
             fromVisual = visualMax,
             magentaSkyFraction = fraction
         )
+    }
+
+    data class ShadowMaxResolution(
+        val isShadow: Boolean,
+        val isDynamax: Boolean,
+        val isGigantamax: Boolean,
+        val maxFromVisual: Boolean
+    )
+
+    /**
+     * 그림자와 다이맥스/거다이맥스는 포켓몬 GO에서 100% 상호 배타이므로 최종 상태를 하나로 확정한다.
+     * OCR 단서가 최우선이며, 시각 신호끼리 충돌하면 살구색 '정화' 버튼 / 초록 '강화' 버튼 / 하늘 비율로 판별한다.
+     */
+    fun resolveShadowAndMax(
+        shadowVisual: ShadowResult,
+        maxVisual: MaxFormResult,
+        shadowFromOcr: Boolean,
+        purifiedFromOcr: Boolean,
+        dynamaxFromOcr: Boolean,
+        gigantamaxFromOcr: Boolean
+    ): ShadowMaxResolution {
+        // 1) OCR 우선 (상호 배타 강제)
+        if ((gigantamaxFromOcr || dynamaxFromOcr) && !shadowFromOcr) {
+            return ShadowMaxResolution(
+                isShadow = false,
+                isDynamax = true,
+                isGigantamax = gigantamaxFromOcr,
+                maxFromVisual = false
+            )
+        }
+        if (shadowFromOcr && !purifiedFromOcr) {
+            return ShadowMaxResolution(
+                isShadow = true,
+                isDynamax = false,
+                isGigantamax = false,
+                maxFromVisual = false
+            )
+        }
+        if (shadowFromOcr && (gigantamaxFromOcr || dynamaxFromOcr)) {
+            // 극히 드문 동시 OCR 오탐 시 살구 정화 버튼 유무로 판별, 없으면 맥스 우선
+            return if (shadowVisual.salmonButtonFraction >= 0.08) {
+                ShadowMaxResolution(isShadow = true, isDynamax = false, isGigantamax = false, maxFromVisual = false)
+            } else {
+                ShadowMaxResolution(isShadow = false, isDynamax = true, isGigantamax = gigantamaxFromOcr, maxFromVisual = false)
+            }
+        }
+
+        // 2) 버튼 색상 신호 (살구 정화 버튼 = 확실한 그림자, 초록 강화 버튼 = 그림자 아님)
+        val shadowBlockedByPurified = purifiedFromOcr && !shadowFromOcr
+        if (!shadowBlockedByPurified && shadowVisual.salmonButtonFraction >= 0.08) {
+            return ShadowMaxResolution(isShadow = true, isDynamax = false, isGigantamax = false, maxFromVisual = false)
+        }
+        if (shadowVisual.greenButtonFraction >= 0.08) {
+            return ShadowMaxResolution(
+                isShadow = false,
+                isDynamax = maxVisual.isDynamax,
+                isGigantamax = maxVisual.isGigantamax,
+                maxFromVisual = maxVisual.fromVisual
+            )
+        }
+
+        // 3) 버튼이 가려진 경우 하늘 비율 대조
+        val shadowCandidate = shadowVisual.detected && !shadowBlockedByPurified
+        val maxCandidate = maxVisual.isDynamax
+        if (shadowCandidate && maxCandidate) {
+            return when {
+                maxVisual.magentaSkyFraction > shadowVisual.purpleSkyFraction + 0.08 ->
+                    ShadowMaxResolution(isShadow = false, isDynamax = true, isGigantamax = false, maxFromVisual = true)
+                shadowVisual.purpleSkyFraction >= 0.45 ->
+                    ShadowMaxResolution(isShadow = true, isDynamax = false, isGigantamax = false, maxFromVisual = false)
+                else ->
+                    ShadowMaxResolution(isShadow = false, isDynamax = false, isGigantamax = false, maxFromVisual = false)
+            }
+        }
+        if (shadowCandidate) {
+            return ShadowMaxResolution(isShadow = true, isDynamax = false, isGigantamax = false, maxFromVisual = false)
+        }
+        if (maxCandidate) {
+            return ShadowMaxResolution(
+                isShadow = false,
+                isDynamax = true,
+                isGigantamax = maxVisual.isGigantamax,
+                maxFromVisual = maxVisual.fromVisual
+            )
+        }
+        return ShadowMaxResolution(isShadow = false, isDynamax = false, isGigantamax = false, maxFromVisual = false)
+    }
+
+    // ------------------------------------------------------------ costume (의상)
+
+    private val costumeKeywords = listOf(
+        "의상", "코스튬", "이벤트의상", "이벤트 의상",
+        "파티모자", "파티 모자", "산타모자", "산타 모자", "마녀모자", "마녀 모자", "탐정모자", "탐정 모자",
+        "선글라스", "꽃장식", "꽃관", "화관", "꽃왕관", "티아라", "리본장식", "리본 장식",
+        "할로윈", "홀리데이", "패션위크",
+        "costume", "partyhat", "party hat", "flowercrown", "flower crown",
+        "sunglasses", "detective", "fashionweek", "fashion week"
+    )
+
+    /** OCR 텍스트에 의상/이벤트 코스튬 포켓몬 키워드가 있는지. */
+    fun costumeKeywordIn(text: String?): Boolean {
+        if (text.isNullOrBlank()) return false
+        val lower = text.lowercase()
+        val compact = lower.filterNot { it.isWhitespace() }
+        return costumeKeywords.any { kw ->
+            lower.contains(kw) || compact.contains(kw.filterNot { c -> c.isWhitespace() })
+        }
+    }
+
+    // ------------------------------------------------------------ mega evolved (메가진화 보유)
+
+    private val megaEvolvedKeywords = listOf(
+        "메가레벨", "메가 레벨", "베이스레벨", "베이스 레벨", "하이레벨", "하이 레벨", "맥스레벨", "맥스 레벨",
+        "메가진화중", "메가진화 중", "원시레벨", "원시 레벨",
+        "megalevel", "mega level", "baselevel", "base level", "highlevel", "high level",
+        "maxlevel", "max level", "primallevel", "primal level"
+    )
+
+    /**
+     * OCR 텍스트에 '이미 메가진화한 이력(메가 레벨 등)' 단서가 있는지.
+     * 주의: 미진화 일반 개체에도 '리자몽의 메가 에너지'가 표시되므로 '메가 에너지' 단독으로는 false다.
+     */
+    fun megaEvolvedKeywordIn(text: String?): Boolean {
+        if (text.isNullOrBlank()) return false
+        val lower = text.lowercase()
+        val compact = lower.filterNot { it.isWhitespace() }
+        return megaEvolvedKeywords.any { kw ->
+            lower.contains(kw) || compact.contains(kw.filterNot { c -> c.isWhitespace() })
+        }
+    }
+
+    // ------------------------------------------------------------ CP parser (분할화면 강화)
+
+    private val cpPrefixedRegex = Regex("(?i)(?:^|[^A-Za-z0-9가-힣])(?:[CGOD0]\\s*[PpbD])\\s*[:.;,\\-]?\\s*([0-9OolISsB,]{2,6})(?=$|[^0-9A-Za-z])")
+    private val cpLooseRegex = Regex("(?i)(?:CP|GP|OP|CD)\\s*[:.;,\\-]?\\s*([0-9OolISsB,]{2,6})")
+    private val cpClockOrDateRegex = Regex("\\d{4}\\s*[-./년]\\s*\\d{1,2}|\\d{1,2}\\s*:\\s*\\d{2}")
+    private val cpUnitNoiseRegex = Regex("(?i)\\b(?:HP|5G|4G|LTE|Wi-?Fi)\\b|%|kg|\\d+\\s*/\\s*\\d+|\\d+(?:\\.\\d+)?\\s*m\\b")
+    private val cpNumberTokenRegex = Regex("\\d{1,3}(?:,\\d{3})+|\\d{2,4}")
+    private val cpYearRange = 2016..2029
+
+    /** OCR 숫자의 흔한 오인식(O/l/I/S/B) 및 쉼표를 정수로 정규화. */
+    fun normalizeCpToken(raw: String): Int? {
+        val fixed = raw
+            .replace(",", "")
+            .replace(" ", "")
+            .replace('O', '0')
+            .replace('o', '0')
+            .replace('l', '1')
+            .replace('I', '1')
+            .replace('|', '1')
+            .replace('S', '5')
+            .replace('s', '5')
+            .replace('B', '8')
+        return fixed.toIntOrNull()
+    }
+
+    private fun isBadCpLine(line: String): Boolean =
+        cpClockOrDateRegex.containsMatchIn(line) || cpUnitNoiseRegex.containsMatchIn(line)
+
+    /**
+     * 전체 OCR 텍스트와 위치 있는 줄 목록에서 CP(10..6500)를 추출한다.
+     * 분할화면에서 'CP' 접두사가 GP/OP/0P 등으로 오인식되거나 누락된 경우도 대응한다.
+     */
+    fun parseCpFromOcr(
+        text: String,
+        positionedLines: List<Pair<String, Int?>>,
+        bitmapHeight: Int
+    ): Int? {
+        // 1) CP/GP/OP/0P 등 접두사가 붙은 줄 우선 (오탐 줄은 제외)
+        val linesToScan = if (positionedLines.isNotEmpty()) {
+            positionedLines.map { it.first }
+        } else {
+            text.split('\n')
+        }
+        for (line in linesToScan) {
+            if (isBadCpLine(line)) continue
+            cpPrefixedRegex.findAll(line).forEach { m ->
+                normalizeCpToken(m.groupValues[1])?.let { v ->
+                    if (v in 10..6500) return v
+                }
+            }
+        }
+        for (m in cpPrefixedRegex.findAll(text)) {
+            normalizeCpToken(m.groupValues[1])?.let { v ->
+                if (v in 10..6500) return v
+            }
+        }
+        for (m in cpLooseRegex.findAll(text)) {
+            normalizeCpToken(m.groupValues[1])?.let { v ->
+                if (v in 10..6500) return v
+            }
+        }
+
+        // 2) 상단 영역(y <= 24%) 단독 숫자 폴백 — 분할화면에서 'CP' 글자가 하늘에 묻힌 경우
+        if (bitmapHeight <= 0) return null
+        val preferredLimit = bitmapHeight * 0.19f
+        val topLimit = bitmapHeight * 0.24f
+        var fallbackCandidate: Int? = null
+        for ((rawLine, top) in positionedLines) {
+            if (top == null || top > topLimit) continue
+            val line = rawLine.trim()
+            if (line.isEmpty() || isBadCpLine(line)) continue
+            val match = cpNumberTokenRegex.find(line) ?: continue
+            val v = normalizeCpToken(match.value) ?: continue
+            if (v !in 10..6500) continue
+            val hasCpHint = line.contains("CP", ignoreCase = true) ||
+                line.contains("GP", ignoreCase = true) ||
+                line.contains("OP", ignoreCase = true)
+            if (top <= preferredLimit && (hasCpHint || v !in cpYearRange)) {
+                return v
+            }
+            if (fallbackCandidate == null) {
+                fallbackCandidate = v
+            }
+        }
+        return fallbackCandidate
     }
 
     private val regionKeywords = linkedMapOf(

@@ -132,6 +132,10 @@ class OverlayService : Service() {
     private var curLuckyFromVisual = false
     private var curCatchYear: Int? = null
     private var curIsOldCatch = false
+    private var curIsCostume = false
+    private var curIsMegaEvolved = false
+    private var curManuallyEdited = false
+    private var curRestoredManualEdit = false
     private var curHeightM: Double? = null
     private var curWeightKg: Double? = null
     private var curSizeTag: String? = null
@@ -564,6 +568,8 @@ class OverlayService : Service() {
         binding.chipDynamax.setOnClickListener { toggleDynamax() }
         binding.chipGigantamax.setOnClickListener { toggleGigantamax() }
         binding.chipPurified.setOnClickListener { togglePurified() }
+        binding.chipMega.setOnClickListener { toggleMegaEvolved() }
+        binding.chipCostume.setOnClickListener { toggleCostume() }
         binding.tvShowcase.setOnClickListener { openShowcaseInput() }
 
         // 루트 뷰(binding.root)를 이동 대상으로 지정해야 창이 실제로 드래그된다!
@@ -586,6 +592,7 @@ class OverlayService : Service() {
     }
 
     private fun closeCard() {
+        flushCurrentHistory()
         val binding = cardBinding ?: return
         cardBinding = null
         cardParams = null
@@ -664,6 +671,7 @@ class OverlayService : Service() {
         curIsShiny = !curIsShiny
         curShinyAuto = false
         curShinyFromColor = false
+        curManuallyEdited = true
         val eval = updateCardUi()
         updateCurrentHistory(eval)
         toast(getString(if (curIsShiny) R.string.toast_shiny_on else R.string.toast_shiny_off))
@@ -673,6 +681,7 @@ class OverlayService : Service() {
         curIsLucky = !curIsLucky
         curLuckyAuto = false
         curLuckyFromVisual = false
+        curManuallyEdited = true
         val eval = updateCardUi()
         updateCurrentHistory(eval)
         toast(getString(if (curIsLucky) R.string.toast_lucky_on else R.string.toast_lucky_off))
@@ -681,6 +690,7 @@ class OverlayService : Service() {
     private fun toggleOldCatch() {
         curIsOldCatch = !curIsOldCatch
         if (!curIsOldCatch) curCatchYear = null
+        curManuallyEdited = true
         val eval = updateCardUi()
         updateCurrentHistory(eval)
         toast(getString(if (curIsOldCatch) R.string.toast_old_catch_on else R.string.toast_old_catch_off))
@@ -689,6 +699,7 @@ class OverlayService : Service() {
     private fun toggleBackground() {
         curHasBackground = !curHasBackground
         curBackgroundAuto = false
+        curManuallyEdited = true
         val eval = updateCardUi()
         updateCurrentHistory(eval)
         toast(getString(if (curHasBackground) R.string.toast_background_on else R.string.toast_background_off))
@@ -696,7 +707,15 @@ class OverlayService : Service() {
 
     private fun toggleDynamax() {
         curIsDynamax = !curIsDynamax
-        if (!curIsDynamax) curIsGigantamax = false
+        if (curIsDynamax) {
+            curIsMegaEvolved = false
+            if (curMeta?.shadow == true) {
+                PokemonDatabase.nonShadowFormOf(curMeta!!)?.let { curMeta = it }
+            }
+        } else {
+            curIsGigantamax = false
+        }
+        curManuallyEdited = true
         val eval = updateCardUi()
         updateCurrentHistory(eval)
         toast(getString(if (curIsDynamax) R.string.toast_dynamax_on else R.string.toast_dynamax_off))
@@ -704,7 +723,14 @@ class OverlayService : Service() {
 
     private fun toggleGigantamax() {
         curIsGigantamax = !curIsGigantamax
-        if (curIsGigantamax) curIsDynamax = true
+        if (curIsGigantamax) {
+            curIsDynamax = true
+            curIsMegaEvolved = false
+            if (curMeta?.shadow == true) {
+                PokemonDatabase.nonShadowFormOf(curMeta!!)?.let { curMeta = it }
+            }
+        }
+        curManuallyEdited = true
         val eval = updateCardUi()
         updateCurrentHistory(eval)
         toast(getString(if (curIsGigantamax) R.string.toast_gigantamax_on else R.string.toast_gigantamax_off))
@@ -714,15 +740,42 @@ class OverlayService : Service() {
         curIsPurified = !curIsPurified
         if (curIsPurified && curMeta?.shadow == true) {
             // 그림자 폼에서 정화를 켜면 일반(또는 동일 지역폼)으로 전환
-            val normal = PokemonDatabase.formByLabel(curMeta!!, PokemonDatabase.FORM_NORMAL)
+            val normal = PokemonDatabase.nonShadowFormOf(curMeta!!)
             if (normal != null) curMeta = normal
         }
+        curManuallyEdited = true
         val eval = updateCardUi()
         updateCurrentHistory(eval)
         toast(getString(if (curIsPurified) R.string.toast_purified_on else R.string.toast_purified_off))
     }
 
+    private fun toggleMegaEvolved() {
+        curIsMegaEvolved = !curIsMegaEvolved
+        if (curIsMegaEvolved) {
+            curIsDynamax = false
+            curIsGigantamax = false
+            if (curMeta?.shadow == true) {
+                PokemonDatabase.nonShadowFormOf(curMeta!!)?.let { curMeta = it }
+            }
+        } else if (curMeta?.isMegaOrPrimal == true) {
+            PokemonDatabase.nonShadowFormOf(curMeta!!)?.let { curMeta = it }
+        }
+        curManuallyEdited = true
+        val eval = updateCardUi()
+        updateCurrentHistory(eval)
+        toast(getString(if (curIsMegaEvolved) R.string.toast_mega_on else R.string.toast_mega_off))
+    }
+
+    private fun toggleCostume() {
+        curIsCostume = !curIsCostume
+        curManuallyEdited = true
+        val eval = updateCardUi()
+        updateCurrentHistory(eval)
+        toast(getString(if (curIsCostume) R.string.toast_costume_on else R.string.toast_costume_off))
+    }
+
     private fun stopOverlayWithToast() {
+        flushCurrentHistory()
         closePicker()
         closeShowcaseInput()
         toast(getString(R.string.toast_overlay_stopped))
@@ -924,6 +977,18 @@ class OverlayService : Service() {
 
     private fun onSpeciesPicked(meta: PokemonMeta) {
         curMeta = meta
+        if (meta.shadow) {
+            curIsPurified = false
+            curIsDynamax = false
+            curIsGigantamax = false
+            curIsMegaEvolved = false
+        } else if (meta.isMegaOrPrimal) {
+            curIsMegaEvolved = true
+            curIsPurified = false
+            curIsDynamax = false
+            curIsGigantamax = false
+        }
+        curManuallyEdited = true
         closePicker()
         val eval = updateCardUi()
         updateCurrentHistory(eval)
@@ -1009,6 +1074,7 @@ class OverlayService : Service() {
             curHeightM = parseInputNumber(binding.etShowcaseHeight.text?.toString())
             curWeightKg = parseInputNumber(binding.etShowcaseWeight.text?.toString())
             curSizeTag = pendingSizeTag
+            curManuallyEdited = true
             closeShowcaseInput()
             val eval = updateCardUi()
             updateCurrentHistory(eval)
@@ -1281,6 +1347,7 @@ class OverlayService : Service() {
         PokemonComparator.KeepRole.RAID_PRIMARY -> 0xFFFFE082.toInt() to 0xFF3E2723.toInt()
         PokemonComparator.KeepRole.PVP_GREAT_BEST,
         PokemonComparator.KeepRole.PVP_ULTRA_BEST -> 0xFFB3E5FC.toInt() to 0xFF01579B.toInt()
+        PokemonComparator.KeepRole.MEGA_KEEP -> 0xFFB2EBF2.toInt() to 0xFF004D40.toInt()
         PokemonComparator.KeepRole.SHADOW_KEEP -> 0xFFE1BEE7.toInt() to 0xFF4A148C.toInt()
         PokemonComparator.KeepRole.SPECIAL_KEEP,
         PokemonComparator.KeepRole.TRADE_CANDIDATE -> 0xFFD1C4E9.toInt() to 0xFF311B92.toInt()
@@ -1406,6 +1473,8 @@ class OverlayService : Service() {
 
     private fun onFabTapped() {
         if (!pendingCapture.compareAndSet(false, true)) return
+        // 다음 포켓몬을 스캔하기 직전 현재 카드의 마지막 수정 상태를 확실히 저장한다.
+        flushCurrentHistory()
         val reader = imageReader
         val handler = captureHandler
         if (mediaProjection == null || reader == null || handler == null) {
@@ -1577,6 +1646,10 @@ class OverlayService : Service() {
         curLuckyFromVisual = analysis.luckyFromVisual
         curCatchYear = analysis.catchYear
         curIsOldCatch = analysis.isOldCatch
+        curIsCostume = analysis.isCostume
+        curIsMegaEvolved = analysis.isMegaEvolved
+        curManuallyEdited = false
+        curRestoredManualEdit = false
         curUsedSplitMode = analysis.detectedPaneRect != null
         if (analysis.detectedPaneRect != null) lastAutoPaneRect = analysis.detectedPaneRect
         curHeightM = analysis.heightM
@@ -1609,14 +1682,41 @@ class OverlayService : Service() {
             isGigantamax = curIsGigantamax,
             isLucky = curIsLucky,
             catchYear = curCatchYear,
-            isOldCatch = curIsOldCatch
+            isOldCatch = curIsOldCatch,
+            isCostume = curIsCostume,
+            isMegaEvolved = curIsMegaEvolved,
+            manuallyEdited = false
         )
         val (saved, merged) = HistoryRepository.addOrMerge(entry)
         curHistoryId = saved.id
         curHistoryCreatedAt = saved.timestamp
         curMergedIntoExisting = merged
+        // 이전에 사용자가 직접 수정 저장해 둔 개체라면 자동 인식 결과 대신 수정 상태를 복원한다.
+        if (merged && saved.manuallyEdited) {
+            curManuallyEdited = true
+            curRestoredManualEdit = true
+            saved.speciesId?.let { sid ->
+                PokemonDatabase.all.firstOrNull { it.speciesId == sid }?.let { curMeta = it }
+            }
+            curIsShiny = saved.isShiny
+            curShinyAuto = false
+            curShinyFromColor = false
+            curHasBackground = saved.hasBackground
+            curBackgroundAuto = false
+            curIsPurified = saved.isPurified
+            curIsDynamax = saved.isDynamax
+            curIsGigantamax = saved.isGigantamax
+            curIsLucky = saved.isLucky
+            curLuckyAuto = false
+            curLuckyFromVisual = false
+            curCatchYear = saved.catchYear
+            curIsOldCatch = saved.isOldCatch
+            curIsCostume = saved.isCostume
+            curIsMegaEvolved = saved.isMegaEvolved
+            updateCardUi()
+        }
         updateSavedCompareUi()
-        if (merged) {
+        if (merged && !curRestoredManualEdit) {
             updateCardNoteOnly()
         }
     }
@@ -1658,8 +1758,39 @@ class OverlayService : Service() {
             1 -> curDef = (curDef + delta).coerceIn(0, 15)
             else -> curSta = (curSta + delta).coerceIn(0, 15)
         }
+        curManuallyEdited = true
         val eval = updateCardUi()
         updateCurrentHistory(eval)
+    }
+
+    /** 현재 열린 카드의 마지막 수정 상태를 보관함에 즉시 확정 저장한다. */
+    private fun flushCurrentHistory() {
+        val id = curHistoryId ?: return
+        val eval = curLastEval ?: return
+        val showcase = showcaseBreakdown()
+        val entry = HistoryRepository.buildEntry(
+            id = id,
+            timestamp = if (curHistoryCreatedAt > 0) curHistoryCreatedAt else System.currentTimeMillis(),
+            meta = curMeta,
+            cp = curCp,
+            eval = eval,
+            isShiny = curIsShiny,
+            hasBackground = curHasBackground,
+            formLabel = curMeta?.formLabel,
+            showcaseScore = if (showcase?.complete == true) showcase.roundedTotal else null,
+            isPurified = curIsPurified,
+            isDynamax = curIsDynamax,
+            isGigantamax = curIsGigantamax,
+            isLucky = curIsLucky,
+            catchYear = curCatchYear,
+            isOldCatch = curIsOldCatch,
+            isCostume = curIsCostume,
+            isMegaEvolved = curIsMegaEvolved,
+            manuallyEdited = curManuallyEdited
+        )
+        if (!HistoryRepository.update(entry)) {
+            HistoryRepository.add(entry)
+        }
     }
 
     private fun updateCurrentHistory(eval: Evaluation?) {
@@ -1681,7 +1812,10 @@ class OverlayService : Service() {
             isGigantamax = curIsGigantamax,
             isLucky = curIsLucky,
             catchYear = curCatchYear,
-            isOldCatch = curIsOldCatch
+            isOldCatch = curIsOldCatch,
+            isCostume = curIsCostume,
+            isMegaEvolved = curIsMegaEvolved,
+            manuallyEdited = curManuallyEdited
         )
         if (!HistoryRepository.update(entry)) {
             HistoryRepository.add(entry)
@@ -1731,7 +1865,9 @@ class OverlayService : Service() {
             isGigantamax = curIsGigantamax,
             isLucky = curIsLucky,
             catchYear = curCatchYear,
-            isOldCatch = curIsOldCatch
+            isOldCatch = curIsOldCatch,
+            isCostume = curIsCostume,
+            isMegaEvolved = curIsMegaEvolved
         )
         curLastEval = eval
 
@@ -1869,7 +2005,9 @@ class OverlayService : Service() {
         if (curIsLucky && curLuckyAuto && curLuckyFromVisual) {
             notes.add(getString(R.string.card_lucky_visual))
         }
-        if (curMergedIntoExisting) {
+        if (curRestoredManualEdit) {
+            notes.add(getString(R.string.card_restored_manual_edit))
+        } else if (curMergedIntoExisting) {
             notes.add(getString(R.string.card_merged_duplicate))
         }
         if (notes.isEmpty()) {
@@ -1905,6 +2043,8 @@ class OverlayService : Service() {
         styleChip(binding.chipDynamax, getString(if (curIsDynamax) R.string.chip_dynamax_on else R.string.chip_dynamax_off), curIsDynamax)
         styleChip(binding.chipGigantamax, getString(if (curIsGigantamax) R.string.chip_gigantamax_on else R.string.chip_gigantamax_off), curIsGigantamax)
         styleChip(binding.chipPurified, getString(if (curIsPurified) R.string.chip_purified_on else R.string.chip_purified_off), curIsPurified)
+        styleChip(binding.chipMega, getString(if (curIsMegaEvolved) R.string.chip_mega_on else R.string.chip_mega_off), curIsMegaEvolved)
+        styleChip(binding.chipCostume, getString(if (curIsCostume) R.string.chip_costume_on else R.string.chip_costume_off), curIsCostume)
     }
 
     private fun makeChip(label: String, selected: Boolean, onClick: () -> Unit): android.widget.TextView {
@@ -1939,7 +2079,7 @@ class OverlayService : Service() {
             return
         }
         val options = try {
-            PokemonDatabase.formOptions(meta)
+            PokemonDatabase.formOptions(meta, includeMega = true)
         } catch (_: Throwable) {
             listOf(meta)
         }
@@ -1948,13 +2088,23 @@ class OverlayService : Service() {
             return
         }
         container.visibility = View.VISIBLE
-        val currentLabel = meta.formLabel
         for (option in options) {
-            val label = option.formLabel
-            val chip = makeChip(label, label == currentLabel) {
+            val label = PokemonDatabase.formChipLabelOf(option)
+            val chip = makeChip(label, option.speciesId == meta.speciesId) {
                 if (option.speciesId != curMeta?.speciesId) {
                     curMeta = option
-                    if (option.shadow) curIsPurified = false
+                    if (option.shadow) {
+                        curIsPurified = false
+                        curIsDynamax = false
+                        curIsGigantamax = false
+                        curIsMegaEvolved = false
+                    } else if (option.isMegaOrPrimal) {
+                        curIsMegaEvolved = true
+                        curIsPurified = false
+                        curIsDynamax = false
+                        curIsGigantamax = false
+                    }
+                    curManuallyEdited = true
                     val eval = updateCardUi()
                     updateCurrentHistory(eval)
                     toast(getString(R.string.toast_form_changed, label))
@@ -2007,6 +2157,7 @@ class OverlayService : Service() {
     // ------------------------------------------------------------ cleanup
 
     private fun cleanup() {
+        flushCurrentHistory()
         isRunning = false
         pendingCapture.set(false)
         captureTimeout?.let { mainHandler.removeCallbacks(it) }

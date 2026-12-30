@@ -12,12 +12,13 @@ object PokemonComparator {
         RAID_PRIMARY(1, "👑 레이드/마스터 1군", true),
         PVP_GREAT_BEST(2, "⚔️ 슈퍼리그 1등", true),
         PVP_ULTRA_BEST(3, "⚔️ 하이퍼리그 1등", true),
-        SHADOW_KEEP(4, "👤 그림자 핵심", true),
-        SPECIAL_KEEP(5, "💎 특수개체 보관", true),
-        SHOWCASE_BEST(6, "🏆 쇼케이스 1등", true),
-        TRADE_CANDIDATE(7, "🤝 교환 추천", true),
-        BACKUP_KEEP(8, "🌟 예비 보관", true),
-        TRANSFER(9, "🗑️ 박사행 추천", false)
+        MEGA_KEEP(4, "🧬 메가진화 보유", true),
+        SHADOW_KEEP(5, "👤 그림자 핵심", true),
+        SPECIAL_KEEP(6, "💎 특수개체 보관", true),
+        SHOWCASE_BEST(7, "🏆 쇼케이스 1등", true),
+        TRADE_CANDIDATE(8, "🤝 교환 추천", true),
+        BACKUP_KEEP(9, "🌟 예비 보관", true),
+        TRANSFER(10, "🗑️ 박사행 추천", false)
     }
 
     data class ComparedItem(
@@ -196,6 +197,14 @@ object PokemonComparator {
                 "하이퍼리그 #${ultraBest.ultraRank} · 그룹 내 1등"
         }
 
+        // 4.5) 이미 메가진화한 개체 보유 보호
+        for (e in list) {
+            if (e.id in assigned) continue
+            if (e.isMegaEvolved || e.formLabel == PokemonDatabase.FORM_MEGA) {
+                assigned[e.id] = KeepRole.MEGA_KEEP to "🧬 이미 메가진화한 개체 · 메가 레벨 유지 보관"
+            }
+        }
+
         // 5) 그림자 핵심
         val shadows = list.filter { isShadowEntry(it) }.sortedWith(
             compareByDescending<HistoryEntry> { it.atk }
@@ -217,7 +226,7 @@ object PokemonComparator {
                 "쇼케이스 예상 ${showcaseBest.showcaseScore}점 · 그룹 내 1등"
         }
 
-        // 7) 특수개체 보호 (거다이/다이맥스/반짝반짝/20년 이전 포획/배경/이로치)
+        // 7) 특수개체 보호 (거다이/다이맥스/의상/반짝반짝/20년 이전 포획/배경/이로치)
         for (e in list) {
             if (e.id in assigned) continue
             if (!cfg.protectShinyAndBackground) continue
@@ -228,6 +237,7 @@ object PokemonComparator {
                 }
                 e.isLucky -> assigned[e.id] = KeepRole.SPECIAL_KEEP to "🌟 반짝반짝 · 강화 모래 50% 할인"
                 e.isGigantamax -> assigned[e.id] = KeepRole.SPECIAL_KEEP to "거다이맥스 소장/보관"
+                e.isCostume -> assigned[e.id] = KeepRole.SPECIAL_KEEP to "🎀 의상 포켓몬 소장/보관"
                 e.hasBackground -> assigned[e.id] = KeepRole.SPECIAL_KEEP to "스페셜 배경 소장/보관"
                 e.isDynamax -> assigned[e.id] = KeepRole.SPECIAL_KEEP to "다이맥스 보관"
                 e.isShiny -> assigned[e.id] = KeepRole.TRADE_CANDIDATE to "이로치 · 보관 또는 반짝교환 추천"
@@ -270,11 +280,13 @@ object PokemonComparator {
         e.formLabel == PokemonDatabase.FORM_SHADOW || (e.speciesId?.endsWith("_shadow") == true)
 
     private fun buildTags(e: HistoryEntry): List<String> {
-        val out = ArrayList<String>(7)
+        val out = ArrayList<String>(9)
         if (isShadowEntry(e)) out.add("👤 그림자")
         if (e.isPurified) out.add("💫 정화")
+        if (e.isMegaEvolved || e.formLabel == PokemonDatabase.FORM_MEGA) out.add("🧬 메가")
         if (e.isGigantamax) out.add("🔥 거다이")
         else if (e.isDynamax) out.add("⚡ 다이맥스")
+        if (e.isCostume) out.add("🎀 의상")
         if (e.isLucky) out.add("🌟 반짝")
         if (e.isOldCatch) out.add(e.catchYear?.let { "📅 ${it}년" } ?: "📅 ~2020")
         if (e.isShiny) out.add("✨ 이로치")

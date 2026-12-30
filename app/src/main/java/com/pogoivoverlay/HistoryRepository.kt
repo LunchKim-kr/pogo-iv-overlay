@@ -55,6 +55,12 @@ data class HistoryEntry(
     /** 📅 포획 연도 및 20년 이전(오래된 포획) 여부. */
     val catchYear: Int? = null,
     val isOldCatch: Boolean = false,
+    /** 🎀 의상(코스튬) 포켓몬 표시. */
+    val isCostume: Boolean = false,
+    /** 🧬 이미 메가진화한 포켓몬 보유 표시. */
+    val isMegaEvolved: Boolean = false,
+    /** 사용자가 카드에서 직접 수정한 기록인지(재스캔 시 수정값 자동 보존). */
+    val manuallyEdited: Boolean = false,
     /** CP 상한 함정 여부(슈퍼/하이퍼). */
     val greatCpTrap: Boolean = false,
     val ultraCpTrap: Boolean = false,
@@ -76,12 +82,20 @@ data class HistoryEntry(
                 if (isNotEmpty()) append(" · ")
                 append("💫 정화")
             }
+            if (isMegaEvolved || formLabel == PokemonDatabase.FORM_MEGA) {
+                if (isNotEmpty()) append(" · ")
+                append("🧬 메가")
+            }
             if (isGigantamax) {
                 if (isNotEmpty()) append(" · ")
                 append("🔥 거다이")
             } else if (isDynamax) {
                 if (isNotEmpty()) append(" · ")
                 append("⚡ 다이맥스")
+            }
+            if (isCostume) {
+                if (isNotEmpty()) append(" · ")
+                append("🎀 의상")
             }
             if (isLucky) {
                 if (isNotEmpty()) append(" · ")
@@ -139,7 +153,10 @@ object HistoryRepository {
 
     /**
      * 같은 포켓몬(종·CP·공/방/체·폼·특수태그 동일)을 여러 번 스캔했을 때
-     * 중복 생성 대신 기존 기록을 갱신한다. (반환: Pair<최종 엔트리, 병합 여부>)
+     * 중복 생성 대신 기존 기록을 갱신한다.
+     * 또한 사용자가 직접 수정 저장해 둔 개체([HistoryEntry.manuallyEdited])가 다시 스캔되면
+     * 자동 인식 결과로 덮어쓰지 않고 사용자의 마지막 수정 상태를 보존한다.
+     * (반환: Pair<최종 엔트리, 병합 여부>)
      */
     @Synchronized
     fun addOrMerge(entry: HistoryEntry): Pair<HistoryEntry, Boolean> {
@@ -149,16 +166,47 @@ object HistoryRepository {
             val merged = entry.copy(
                 id = existing.id,
                 timestamp = existing.timestamp,
-                showcaseScore = entry.showcaseScore ?: existing.showcaseScore
+                showcaseScore = entry.showcaseScore ?: existing.showcaseScore,
+                manuallyEdited = existing.manuallyEdited || entry.manuallyEdited
             )
             entries.removeAt(dupIdx)
             entries.add(0, merged)
             persist()
             return merged to true
         }
+        if (!entry.manuallyEdited) {
+            val editedIdx = entries.indexOfFirst { existing ->
+                existing.manuallyEdited && isSameEditedSpecimen(existing, entry)
+            }
+            if (editedIdx >= 0) {
+                val existing = entries[editedIdx]
+                val preserved = existing.copy(
+                    showcaseScore = existing.showcaseScore ?: entry.showcaseScore,
+                    manuallyEdited = true
+                )
+                entries.removeAt(editedIdx)
+                entries.add(0, preserved)
+                persist()
+                return preserved to true
+            }
+        }
         entries.add(0, entry)
         persist()
         return entry to false
+    }
+
+    /** 사용자가 수동 수정 저장해 둔 물리 개체와 재스캔 결과가 같은 개체인지 판별. */
+    fun isSameEditedSpecimen(existing: HistoryEntry, incoming: HistoryEntry): Boolean {
+        if (existing.cp == null || incoming.cp == null || existing.cp != incoming.cp) return false
+        if (existing.atk != incoming.atk || existing.def != incoming.def || existing.sta != incoming.sta) return false
+        if (existing.speciesId == null || incoming.speciesId == null) return true
+        val eBase = existing.speciesId.removeSuffix("_shadow")
+        val iBase = incoming.speciesId.removeSuffix("_shadow")
+        if (eBase == iBase) return true
+        if (!existing.familyKey.isNullOrBlank() && existing.familyKey == incoming.familyKey) return true
+        val eDex = PokemonDatabase.all.firstOrNull { it.speciesId == existing.speciesId }?.dex
+        val iDex = PokemonDatabase.all.firstOrNull { it.speciesId == incoming.speciesId }?.dex
+        return eDex != null && iDex != null && eDex == iDex
     }
 
     fun isSameSpecimen(a: HistoryEntry, b: HistoryEntry): Boolean {
@@ -175,7 +223,9 @@ object HistoryRepository {
             a.isDynamax == b.isDynamax &&
             a.isGigantamax == b.isGigantamax &&
             a.isLucky == b.isLucky &&
-            a.isOldCatch == b.isOldCatch
+            a.isOldCatch == b.isOldCatch &&
+            a.isCostume == b.isCostume &&
+            a.isMegaEvolved == b.isMegaEvolved
     }
 
     @Synchronized
@@ -247,7 +297,10 @@ object HistoryRepository {
         isGigantamax: Boolean = eval.isGigantamax,
         isLucky: Boolean = eval.isLucky,
         catchYear: Int? = eval.catchYear,
-        isOldCatch: Boolean = eval.isOldCatch
+        isOldCatch: Boolean = eval.isOldCatch,
+        isCostume: Boolean = eval.isCostume,
+        isMegaEvolved: Boolean = eval.isMegaEvolved,
+        manuallyEdited: Boolean = false
     ): HistoryEntry {
         val great = eval.great
         val ultra = eval.ultra
@@ -291,6 +344,9 @@ object HistoryRepository {
             isLucky = isLucky,
             catchYear = catchYear,
             isOldCatch = isOldCatch,
+            isCostume = isCostume,
+            isMegaEvolved = isMegaEvolved,
+            manuallyEdited = manuallyEdited,
             greatCpTrap = great?.ivRank?.isCpCapTrap ?: false,
             ultraCpTrap = ultra?.ivRank?.isCpCapTrap ?: false,
             familyKey = meta?.familyId ?: meta?.baseKo,
@@ -343,6 +399,9 @@ object HistoryRepository {
             o.put("isLucky", e.isLucky)
             o.put("catchYear", e.catchYear ?: JSONObject.NULL)
             o.put("isOldCatch", e.isOldCatch)
+            o.put("isCostume", e.isCostume)
+            o.put("isMegaEvolved", e.isMegaEvolved)
+            o.put("manuallyEdited", e.manuallyEdited)
             o.put("greatCpTrap", e.greatCpTrap)
             o.put("ultraCpTrap", e.ultraCpTrap)
             o.put("familyKey", e.familyKey ?: JSONObject.NULL)
@@ -400,6 +459,9 @@ object HistoryRepository {
                         isLucky = o.optBoolean("isLucky", false),
                         catchYear = o.intOrNull("catchYear"),
                         isOldCatch = o.optBoolean("isOldCatch", false),
+                        isCostume = o.optBoolean("isCostume", false),
+                        isMegaEvolved = o.optBoolean("isMegaEvolved", false),
+                        manuallyEdited = o.optBoolean("manuallyEdited", false),
                         greatCpTrap = o.optBoolean("greatCpTrap", false),
                         ultraCpTrap = o.optBoolean("ultraCpTrap", false),
                         familyKey = o.stringOrNull("familyKey"),

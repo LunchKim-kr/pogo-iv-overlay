@@ -455,4 +455,94 @@ class VisualFeatureDetectorTest {
         assertEquals(2026, VisualFeatureDetector.parseCatchYear("2026-12-17, 화성시"))
         assertNull(VisualFeatureDetector.parseCatchYear("CP 2018\n망나뇽", listOf("CP 2018", "망나뇽")))
     }
+
+    // ------------------------------------------------------------ v3.3.0 그림자·다이맥스 상호배타 / 의상 / 메가 / CP
+
+    @Test
+    fun shadowAndMaxFormAreMutuallyExclusiveAndSeparatedByColor() {
+        val w = 240
+        val h = 480
+        // 짙은 남보라 하늘 + 살구 정화 버튼 → 그림자만 true, 다이맥스 false
+        val shadowPx = shadowScene()
+        val sRes = VisualFeatureDetector.detectShadow(shadowPx, w, h)
+        val mOnShadow = VisualFeatureDetector.detectMaxForm(
+            shadowPx, w, h, ocrDynamax = false, ocrGigantamax = false,
+            isShadowHint = sRes.salmonButtonFraction >= 0.08
+        )
+        val resolvedShadow = VisualFeatureDetector.resolveShadowAndMax(
+            shadowVisual = sRes, maxVisual = mOnShadow,
+            shadowFromOcr = false, purifiedFromOcr = false,
+            dynamaxFromOcr = false, gigantamaxFromOcr = false
+        )
+        assertTrue(resolvedShadow.isShadow)
+        assertFalse(resolvedShadow.isDynamax)
+        assertFalse(resolvedShadow.isGigantamax)
+
+        // 핫핑크·마젠타 상단 배경 + 초록 강화 버튼 → 다이맥스만 true, 그림자 false
+        val maxPx = image(w, h) { _, y ->
+            if (y < (h * 0.20).toInt()) argb(220, 45, 165) else argb(248, 243, 214)
+        }
+        fillRect(maxPx, w, h, 0.18, 0.40, 0.58, 0.67, argb(150, 205, 120))
+        val sOnMax = VisualFeatureDetector.detectShadow(maxPx, w, h)
+        val mRes = VisualFeatureDetector.detectMaxForm(maxPx, w, h, ocrDynamax = false, ocrGigantamax = false)
+        assertFalse(sOnMax.detected)
+        assertTrue(mRes.isDynamax)
+        val resolvedMax = VisualFeatureDetector.resolveShadowAndMax(
+            shadowVisual = sOnMax, maxVisual = mRes,
+            shadowFromOcr = false, purifiedFromOcr = false,
+            dynamaxFromOcr = false, gigantamaxFromOcr = false
+        )
+        assertFalse(resolvedMax.isShadow)
+        assertTrue(resolvedMax.isDynamax)
+        assertFalse(resolvedMax.isGigantamax)
+
+        // OCR 충돌/단독 우선: 거다이맥스 OCR은 그림자 시각 신호가 있어도 거다이맥스로 확정
+        val resolvedOcrMax = VisualFeatureDetector.resolveShadowAndMax(
+            shadowVisual = sRes, maxVisual = mOnShadow,
+            shadowFromOcr = false, purifiedFromOcr = false,
+            dynamaxFromOcr = false, gigantamaxFromOcr = true
+        )
+        assertFalse(resolvedOcrMax.isShadow)
+        assertTrue(resolvedOcrMax.isDynamax)
+        assertTrue(resolvedOcrMax.isGigantamax)
+    }
+
+    @Test
+    fun costumeAndMegaEvolvedKeywordsAvoidFalsePositives() {
+        assertTrue(VisualFeatureDetector.costumeKeywordIn("이벤트 의상 피카츄"))
+        assertTrue(VisualFeatureDetector.costumeKeywordIn("파티 모자 파이리"))
+        assertTrue(VisualFeatureDetector.costumeKeywordIn("Party Hat Charmander"))
+        assertTrue(VisualFeatureDetector.costumeKeywordIn("선글라스 꼬부기"))
+        assertFalse(VisualFeatureDetector.costumeKeywordIn("일반 파이리 평가하기"))
+
+        assertTrue(VisualFeatureDetector.megaEvolvedKeywordIn("메가 레벨: 하이 레벨"))
+        assertTrue(VisualFeatureDetector.megaEvolvedKeywordIn("Mega Level 2"))
+        assertTrue(VisualFeatureDetector.megaEvolvedKeywordIn("원시 레벨"))
+        // 일반 미진화 개체에도 표시되는 '메가 에너지' 단독으로는 false여야 함
+        assertFalse(VisualFeatureDetector.megaEvolvedKeywordIn("리자몽의 메가 에너지 120"))
+        assertFalse(VisualFeatureDetector.megaEvolvedKeywordIn("Charizard Mega Energy 200"))
+    }
+
+    @Test
+    fun splitScreenCpParserHandlesOcrConfusionsAndIgnoresNoise() {
+        assertEquals(1500, VisualFeatureDetector.parseCpFromOcr("GP 1500", listOf("GP 1500" to 40), 1000))
+        assertEquals(1498, VisualFeatureDetector.parseCpFromOcr("OP1,498", listOf("OP1,498" to 50), 1000))
+        assertEquals(820, VisualFeatureDetector.parseCpFromOcr("C P 820", listOf("C P 820" to 50), 1000))
+        // 상단 단독 숫자 폴백(시계/날짜/HP 제외)
+        assertEquals(
+            1234,
+            VisualFeatureDetector.parseCpFromOcr(
+                "14:25\n94 / 94 HP\n1234",
+                listOf("14:25" to 20, "94 / 94 HP" to 110, "1234" to 85),
+                1000
+            )
+        )
+        assertNull(
+            VisualFeatureDetector.parseCpFromOcr(
+                "14:25\n2019-07-14\n94 / 94 HP",
+                listOf("14:25" to 20, "2019-07-14" to 80, "94 / 94 HP" to 120),
+                1000
+            )
+        )
+    }
 }

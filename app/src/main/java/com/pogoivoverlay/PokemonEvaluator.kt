@@ -344,13 +344,43 @@ object PokemonDatabase {
     }
 
     /**
+     * 결과 카드 칩에 표시할 세분화된 폼 이름(메가 X / 메가 Y / 원시 구분).
+     * 기존 [formLabelOf]는 저장 호환성 및 테스트 호환성을 위해 그대로 유지한다.
+     */
+    fun formChipLabelOf(meta: PokemonMeta): String = when {
+        meta.speciesId.endsWith("_mega_x") -> "메가 X"
+        meta.speciesId.endsWith("_mega_y") -> "메가 Y"
+        meta.speciesId.contains("_primal") -> "원시"
+        meta.mega -> FORM_MEGA
+        else -> formLabelOf(meta)
+    }
+
+    /**
+     * 그림자 폼에서 비그림자(일반 또는 동일 지역폼)로 되돌린다.
+     * 다이맥스/거다이맥스/정화/메가 전환 시 사용한다.
+     */
+    fun nonShadowFormOf(meta: PokemonMeta): PokemonMeta? {
+        if (!meta.shadow) return meta
+        ensureAutoLoaded()
+        val sameDex = byDex[meta.dex] ?: return null
+        val regionPrefix = REGION_FORM_LABELS.firstOrNull { meta.ko.contains("$it ") }
+        return if (regionPrefix != null) {
+            sameDex.firstOrNull { !it.shadow && !it.mega && it.ko.startsWith("$regionPrefix ") }
+        } else {
+            sameDex.firstOrNull { !it.shadow && !it.mega && it.defaultForm && formLabelOf(it) == FORM_NORMAL }
+                ?: sameDex.firstOrNull { !it.shadow && !it.mega && formLabelOf(it) == FORM_NORMAL }
+        }
+    }
+
+    /**
      * 결과 카드의 폼 선택 칩에 넣을 후보들.
      * 같은 도감 번호에 일반/알로라/가라르/히스이/팔데아/그림자가 있으면 모두 모은다.
+     * [includeMega]가 true면 메가/원시 폼도 포함한다.
      */
-    fun formOptions(meta: PokemonMeta): List<PokemonMeta> {
+    fun formOptions(meta: PokemonMeta, includeMega: Boolean = false): List<PokemonMeta> {
         ensureAutoLoaded()
         val sameDex = byDex[meta.dex] ?: return listOf(meta)
-        val out = ArrayList<PokemonMeta>(6)
+        val out = ArrayList<PokemonMeta>(8)
         fun addIf(candidate: PokemonMeta?) {
             if (candidate == null) return
             if (out.any { it.speciesId == candidate.speciesId }) return
@@ -371,6 +401,11 @@ object PokemonDatabase {
                     (regionPrefix == null || it.ko.startsWith("$FORM_SHADOW $regionPrefix "))
             }
         addIf(shadow)
+        if (includeMega) {
+            sameDex.filter { it.isMegaOrPrimal && !it.shadow }
+                .sortedBy { it.speciesId }
+                .forEach { addIf(it) }
+        }
         // 특수 폼(오리진폼 등)은 카드에서 현재 폼을 유지할 수 있게 맨 앞에 둔다.
         if (out.none { it.speciesId == meta.speciesId }) out.add(0, meta)
         return out
@@ -433,6 +468,75 @@ object PokemonDatabase {
         "트레이너", "배틀", "리그", "이전", "닫기"
     )
 
+    /** Pass 1·2·3 모두에서 제외할 사탕/메가에너지/버튼 줄 키워드 (예: '파이리의 사탕', '리자몽의 메가 에너지'). */
+    private val RESOURCE_LINE_NOISE = listOf(
+        "사탕", "메가에너지", "메가 에너지", "원시에너지", "원시 에너지", "에너지",
+        "별의모래", "별의 모래", "진화", "강화", "정화", "새로운기술", "새로운 기술",
+        "해방", "맥스기술", "맥스 기술",
+        "candy", "mega energy", "megaenergy", "primal energy", "primalenergy",
+        "stardust", "evolve", "power up", "powerup", "purify", "new attack"
+    )
+
+    private val appraisalBubbleKoRegex =
+        Regex("이\\s+([가-힣a-zA-Z0-9\\s\\-'.·]+?)\\s*(?:\\(을\\)를|\\(을\\)|\\(를\\)|을|를)\\s*잡은")
+    private val appraisalBubbleEnRegex =
+        Regex("(?i)this\\s+([a-z0-9\\s\\-'.]+?)\\s+was\\s+caught")
+    private val hpTrailRegex = Regex("\\s*\\d+\\s*/\\s*\\d+\\s*(?:HP)?\\s*$", RegexOption.IGNORE_CASE)
+    private val badgeTrailRegex = Regex("\\s*(?:XXS|XXL|XS|XL)\\s*$")
+
+    /**
+     * 평가 말풍선("이 리자드(을)를 잡은 날과 장소는..." / "This Charmeleon was caught...")에서
+     * 실제 종 이름을 추출한다. 별명이나 사탕/메가에너지 텍스트보다 항상 정확하다.
+     */
+    fun extractAppraisalBubbleName(text: String?): String? {
+        if (text.isNullOrBlank()) return null
+        val flattened = text.replace('\n', ' ').replace('\r', ' ').replace(Regex("\\s+"), " ")
+        appraisalBubbleKoRegex.find(flattened)?.groupValues?.getOrNull(1)?.trim()?.takeIf { it.isNotEmpty() }?.let {
+            return it
+        }
+        appraisalBubbleEnRegex.find(flattened)?.groupValues?.getOrNull(1)?.trim()?.takeIf { it.isNotEmpty() }?.let {
+            return it
+        }
+        return null
+    }
+
+    private fun isResourceNoiseLine(raw: String): Boolean {
+        val lower = raw.lowercase(Locale.ROOT)
+        val compact = lower.filterNot { it.isWhitespace() }
+        // 단, '정화된 리자몽' 처럼 이름 앞에 붙는 경우는 정화 키워드를 제거한 후 별도 판별하므로 제외하지 않는다.
+        val cleanedForPurify = lower
+            .replace("정화된", " ")
+            .replace("정화됨", " ")
+            .replace("정화되", " ")
+        val compactCleaned = cleanedForPurify.filterNot { it.isWhitespace() }
+        return RESOURCE_LINE_NOISE.any { kw ->
+            val kwCompact = kw.filterNot { it.isWhitespace() }
+            if (kw == "정화" || kw == "purify") {
+                cleanedForPurify.contains(kw) || compactCleaned.contains(kwCompact)
+            } else {
+                lower.contains(kw) || compact.contains(kwCompact)
+            }
+        }
+    }
+
+    private fun sanitizeNameCandidateLines(rawLines: List<String>): List<String> {
+        val out = ArrayList<String>(rawLines.size)
+        val seen = HashSet<String>()
+        for (line in rawLines) {
+            val t = line.trim()
+            if (t.isEmpty()) continue
+            if (isResourceNoiseLine(t)) continue
+            val n = normalizeName(t)
+            if (n.length >= 2 && seen.add(n)) out.add(n)
+            val stripped = t.replace(hpTrailRegex, "").replace(badgeTrailRegex, "").trim()
+            if (stripped != t && stripped.isNotEmpty()) {
+                val ns = normalizeName(stripped)
+                if (ns.length >= 2 && seen.add(ns)) out.add(ns)
+            }
+        }
+        return out
+    }
+
     /**
      * Normalizes OCR text for name matching: strips gender/favorite symbols, shadow/purified
      * words and all whitespace/punctuation (keeps letters & digits, lowercased).
@@ -480,7 +584,7 @@ object PokemonDatabase {
      * Line-based OCR matching: exact match first, then substring match, then fuzzy Levenshtein
      * matching against all Korean/English names (and aliases).
      *
-     * [formHint]가 주우면(예: 화면에 '알로라'가 보임) 같은 도감 번호의 해당 폼으로 바꿔 돌려준다.
+     * [formHint]가 주어지면(예: 화면에 '알로라'가 보임) 같은 도감 번호의 해당 폼으로 바꿔 돌려준다.
      * [typeIds]가 있으면(화면에 보인 한국어 타입) 그 타입과 맞는 폼으로 자동으로 골라 준다.
      * [shadow]가 true면 같은 폼의 그림자 버전으로 바꿔 준다.
      */
@@ -489,8 +593,48 @@ object PokemonDatabase {
         formHint: String? = null,
         typeIds: List<String> = emptyList(),
         shadow: Boolean = false
+    ): PokemonMeta? = findByNameRanked(
+        allLines = rawLines,
+        nameBandLines = emptyList(),
+        fullText = rawLines.joinToString("\n"),
+        formHint = formHint,
+        typeIds = typeIds,
+        shadow = shadow
+    )
+
+    /**
+     * 다단계 진화체/유사종 정밀 매칭:
+     *  - Stage 0: 평가 말풍선("이 리자드(을)를 잡은...") 최우선
+     *  - Stage 1: 이름 영역(y = 25%..58%) 줄 매칭 (사탕/메가에너지/버튼 줄 제외)
+     *  - Stage 2: 전체 줄 매칭 (사탕/메가에너지/버튼 줄 제외)
+     * 동점/복수 후보일 때는 CP 상한 타당성 및 타입 일치 여부로 진화 단계를 구분한다.
+     */
+    fun findByNameRanked(
+        allLines: List<String>,
+        nameBandLines: List<String> = emptyList(),
+        fullText: String? = null,
+        formHint: String? = null,
+        typeIds: List<String> = emptyList(),
+        shadow: Boolean = false,
+        cp: Int? = null,
+        atk: Int? = null,
+        def: Int? = null,
+        sta: Int? = null
     ): PokemonMeta? {
-        val found0 = findByNameLinesExact(rawLines) ?: return null
+        if (_all.isEmpty()) ensureAutoLoaded()
+        if (_all.isEmpty()) return null
+
+        val combinedText = fullText ?: allLines.joinToString("\n")
+        val bubbleName = extractAppraisalBubbleName(combinedText)
+        val found0 = (if (bubbleName != null) {
+            findByNameLinesExact(listOf(bubbleName), cp, atk, def, sta, typeIds)
+        } else null)
+            ?: (if (nameBandLines.isNotEmpty()) {
+                findByNameLinesExact(nameBandLines, cp, atk, def, sta, typeIds)
+            } else null)
+            ?: findByNameLinesExact(allLines, cp, atk, def, sta, typeIds)
+            ?: return null
+
         var found = formHint?.takeIf { it.isNotBlank() }?.let { formByLabel(found0, it) ?: found0 } ?: found0
         if (typeIds.isNotEmpty()) {
             matchFormByTypes(found, typeIds)?.let { found = it }
@@ -501,58 +645,102 @@ object PokemonDatabase {
         return found
     }
 
-    private fun findByNameLinesExact(rawLines: List<String>): PokemonMeta? {
+    private fun plausibilityScore(
+        meta: PokemonMeta,
+        cp: Int?,
+        atk: Int?,
+        def: Int?,
+        sta: Int?,
+        typeIds: List<String>
+    ): Int {
+        var score = 0
+        if (cp != null && cp >= 10) {
+            val maxCp51 = IvRankCalculator.cp(meta, 15, 15, 15, 51.0)
+            if (cp > maxCp51 + 5) {
+                score -= 30
+            } else if (atk != null && def != null && sta != null) {
+                if (PowerUpCalculator.estimateLevel(meta, atk, def, sta, cp) != null) {
+                    score += 20
+                }
+            }
+        }
+        if (typeIds.isNotEmpty() && meta.types.isNotEmpty()) {
+            val target = typeIds.map { it.lowercase(Locale.ROOT) }.toSet()
+            val mTypes = meta.types.toSet()
+            score += if (mTypes == target) 12 else -8
+        }
+        return score
+    }
+
+    private fun findByNameLinesExact(
+        rawLines: List<String>,
+        cp: Int? = null,
+        atk: Int? = null,
+        def: Int? = null,
+        sta: Int? = null,
+        typeIds: List<String> = emptyList()
+    ): PokemonMeta? {
         if (_all.isEmpty()) ensureAutoLoaded()
         if (_all.isEmpty()) return null
-        val normLines = ArrayList<String>()
-        for (line in rawLines) {
-            val t = line.trim()
-            if (t.isEmpty()) continue
-            val n = normalizeName(t)
-            if (n.length >= 2) normLines.add(n)
-        }
+        val normLines = sanitizeNameCandidateLines(rawLines)
         if (normLines.isEmpty()) return null
 
+        val hasDisambigContext = (cp != null && cp >= 10) || typeIds.isNotEmpty()
+
         // Pass 1: exact full-line match.
-        var best: MatchKey? = null
+        val exactHits = ArrayList<MatchKey>()
+        val exactSeen = HashSet<String>()
         for (norm in normLines) {
             for (key in matchKeys) {
                 if (key.norm.length < norm.length) break
                 if (key.norm.length == norm.length && key.norm == norm) {
-                    if (best == null || key.priority < best.priority ||
-                        (key.priority == best.priority && key.korean && !best.korean)
-                    ) {
-                        best = key
-                    }
+                    if (exactSeen.add(key.meta.speciesId)) exactHits.add(key)
                     break
                 }
             }
         }
-        best?.let { return it.meta }
+        if (exactHits.isNotEmpty()) {
+            return exactHits.sortedWith(
+                compareByDescending<MatchKey> {
+                    if (hasDisambigContext) plausibilityScore(it.meta, cp, atk, def, sta, typeIds) else 0
+                }
+                    .thenBy { it.priority }
+                    .thenBy { if (it.korean) 0 else 1 }
+            ).first().meta
+        }
 
         // Pass 2: substring match (e.g. "CP3456망나뇽" or "망나뇽 수컷").
-        best = null
+        val subHits = ArrayList<MatchKey>()
+        val subSeen = HashSet<String>()
         for (norm in normLines) {
             for (key in matchKeys) {
-                if (best != null && key.norm.length < best.norm.length) break
                 if (norm.contains(key.norm)) {
-                    if (best == null || key.norm.length > best.norm.length ||
-                        (key.norm.length == best.norm.length && key.priority < best.priority) ||
-                        (key.norm.length == best.norm.length && key.priority == best.priority && key.korean && !best.korean)
-                    ) {
-                        best = key
-                    }
+                    if (subSeen.add(key.meta.speciesId)) subHits.add(key)
                 }
             }
         }
-        best?.let { return it.meta }
+        if (subHits.isNotEmpty()) {
+            val maxLen = subHits.maxOf { it.norm.length }
+            // CP/타입 판별 근거가 있으면 충분히 긴 후보들 전체를 비교해 진화 단계를 구분한다.
+            val pool = if (hasDisambigContext) {
+                subHits.filter { it.norm.length >= maxOf(2, maxLen - 1) }
+            } else {
+                subHits.filter { it.norm.length == maxLen }
+            }
+            return pool.sortedWith(
+                compareByDescending<MatchKey> {
+                    if (hasDisambigContext) plausibilityScore(it.meta, cp, atk, def, sta, typeIds) else 0
+                }
+                    .thenByDescending { it.norm.length }
+                    .thenBy { it.priority }
+                    .thenBy { if (it.korean) 0 else 1 }
+            ).first().meta
+        }
 
-        // Pass 3: fuzzy Levenshtein match (OCR typos like "망나룡").
-        var bestMeta: PokemonMeta? = null
-        var bestDist = Int.MAX_VALUE
-        var bestLen = -1
-        var bestPriority = Int.MAX_VALUE
-        var bestKorean = false
+        // Pass 3: fuzzy Levenshtein match (OCR typos like "망나룡", "리자트").
+        data class FuzzyHit(val meta: PokemonMeta, val dist: Int, val len: Int, val priority: Int, val korean: Boolean)
+        val fuzzyHits = ArrayList<FuzzyHit>()
+        var minDistFound = Int.MAX_VALUE
         for (norm in normLines) {
             if (norm.any { it.isDigit() }) continue
             if (norm.length < 3 || norm.length > 24) continue
@@ -570,27 +758,21 @@ object PokemonDatabase {
                     }
                     val dist = levenshtein(norm, key.norm, maxDist)
                     if (dist > maxDist) continue
-                    val better = when {
-                        dist < bestDist -> true
-                        dist > bestDist -> false
-                        key.norm.length > bestLen -> true
-                        key.norm.length < bestLen -> false
-                        key.priority < bestPriority -> true
-                        key.priority > bestPriority -> false
-                        key.korean && !bestKorean -> true
-                        else -> false
-                    }
-                    if (better) {
-                        bestDist = dist
-                        bestLen = key.norm.length
-                        bestPriority = key.priority
-                        bestKorean = key.korean
-                        bestMeta = key.meta
-                    }
+                    if (dist < minDistFound) minDistFound = dist
+                    fuzzyHits.add(FuzzyHit(key.meta, dist, key.norm.length, key.priority, key.korean))
                 }
             }
         }
-        return bestMeta
+        if (fuzzyHits.isEmpty()) return null
+        val topFuzzy = fuzzyHits.filter { it.dist == minDistFound }
+        return topFuzzy.sortedWith(
+            compareByDescending<FuzzyHit> {
+                if (hasDisambigContext) plausibilityScore(it.meta, cp, atk, def, sta, typeIds) else 0
+            }
+                .thenByDescending { it.len }
+                .thenBy { it.priority }
+                .thenBy { if (it.korean) 0 else 1 }
+        ).first().meta
     }
 
     private fun levenshtein(a: String, b: String, max: Int): Int {
@@ -733,6 +915,8 @@ data class Evaluation(
     val isLucky: Boolean = false,
     val catchYear: Int? = null,
     val isOldCatch: Boolean = false,
+    val isCostume: Boolean = false,
+    val isMegaEvolved: Boolean = false,
     val actionTag: String = "",
     val shadowAdvice: String? = null,
     val legacyAdvice: String? = null,
@@ -743,14 +927,24 @@ data class Evaluation(
     val ivPercentText: String
         get() = String.format(Locale.US, "%.1f%%", ivPercent)
 
-    /** 보관을 권하는 이유가 특수개체(이로치/반짝/구년산/배경/다이맥스/거다이맥스)인지. */
+    /** 보관을 권하는 이유가 특수개체(이로치/반짝/구년산/배경/다이맥스/거다이맥스/의상/메가)인지. */
     val protectedForRareFlag: Boolean get() = type == RecommendationType.SHINY_BACKGROUND
 
     /** 카드/기록에 붙는 배지 문자열. 없으면 null. */
     val rareBadge: String?
         get() = buildString {
-            if (isGigantamax) append("🔥 거다이")
-            else if (isDynamax) append("⚡ 다이맥스")
+            if (isMegaEvolved) append("🧬 메가")
+            if (isGigantamax) {
+                if (isNotEmpty()) append(" · ")
+                append("🔥 거다이")
+            } else if (isDynamax) {
+                if (isNotEmpty()) append(" · ")
+                append("⚡ 다이맥스")
+            }
+            if (isCostume) {
+                if (isNotEmpty()) append(" · ")
+                append("🎀 의상")
+            }
             if (isLucky) {
                 if (isNotEmpty()) append(" · ")
                 append("🌟 반짝")
@@ -918,7 +1112,9 @@ object PokemonEvaluator {
         isGigantamax: Boolean = false,
         isLucky: Boolean = false,
         catchYear: Int? = null,
-        isOldCatch: Boolean = false
+        isOldCatch: Boolean = false,
+        isCostume: Boolean = false,
+        isMegaEvolved: Boolean = false
     ): Evaluation {
         val cfg = EvaluatorSettings.sanitize(config)
         val atk = atkIn.coerceIn(0, 15)
@@ -929,11 +1125,12 @@ object PokemonEvaluator {
         val pctText = String.format(Locale.US, "%.1f%%", percent)
         val highIv = cfg.isHighIv(percent / 100.0)
         val effectiveOldCatch = isOldCatch || cfg.isOldCatchYear(catchYear)
+        val effectiveMegaEvolved = isMegaEvolved || (meta?.isMegaOrPrimal == true)
 
         if (meta == null) {
             return protectRare(
                 evaluateUnknown(atk, def, sta, total, percent, pctText, cfg),
-                cfg, isShiny, hasBackground, isPurified, isDynamax, isGigantamax, isLucky, catchYear, effectiveOldCatch, meta, total, pctText
+                cfg, isShiny, hasBackground, isPurified, isDynamax, isGigantamax, isLucky, catchYear, effectiveOldCatch, isCostume, effectiveMegaEvolved, meta, total, pctText
             )
         }
 
@@ -1027,7 +1224,7 @@ object PokemonEvaluator {
             }
             return protectRare(
                 result(HEADLINE_PERFECT, reason, RecommendationType.PERFECT, "최우선 보관", isTopPriorityRaid = true),
-                cfg, isShiny, hasBackground, isPurified, isDynamax, isGigantamax, isLucky, catchYear, effectiveOldCatch, meta, total, pctText
+                cfg, isShiny, hasBackground, isPurified, isDynamax, isGigantamax, isLucky, catchYear, effectiveOldCatch, isCostume, effectiveMegaEvolved, meta, total, pctText
             )
         }
 
@@ -1040,7 +1237,7 @@ object PokemonEvaluator {
             val reason = "$tierText · 공15 고효율($total/45 · $pctText) 최우선 육성!${evolvedSuffix(master)}"
             return protectRare(
                 result(HEADLINE_RAID_TOP, reason, RecommendationType.RAID_MASTER, "최우선 육성", isTopPriorityRaid = true),
-                cfg, isShiny, hasBackground, isPurified, isDynamax, isGigantamax, isLucky, catchYear, effectiveOldCatch, meta, total, pctText
+                cfg, isShiny, hasBackground, isPurified, isDynamax, isGigantamax, isLucky, catchYear, effectiveOldCatch, isCostume, effectiveMegaEvolved, meta, total, pctText
             )
         }
 
@@ -1056,7 +1253,7 @@ object PokemonEvaluator {
             val reason = "${tierLabel(target.metaTier!!)} · $rankStr · $spreadLabel($atk/$def/$sta)${evolvedSuffix(target)}"
             return protectRare(
                 result(HEADLINE_PVP, reason, RecommendationType.PVP, "배틀리그"),
-                cfg, isShiny, hasBackground, isPurified, isDynamax, isGigantamax, isLucky, catchYear, effectiveOldCatch, meta, total, pctText
+                cfg, isShiny, hasBackground, isPurified, isDynamax, isGigantamax, isLucky, catchYear, effectiveOldCatch, isCostume, effectiveMegaEvolved, meta, total, pctText
             )
         }
 
@@ -1065,7 +1262,7 @@ object PokemonEvaluator {
             val reason = "그림자 공격 +20% · 레이드 ${tierLabel(raidTier)} ($atk/$def/$sta · $pctText)${evolvedSuffix(master)}"
             return protectRare(
                 result(HEADLINE_SHADOW_RAID, reason, RecommendationType.RAID_MASTER, "그림자 육성"),
-                cfg, isShiny, hasBackground, isPurified, isDynamax, isGigantamax, isLucky, catchYear, effectiveOldCatch, meta, total, pctText
+                cfg, isShiny, hasBackground, isPurified, isDynamax, isGigantamax, isLucky, catchYear, effectiveOldCatch, isCostume, effectiveMegaEvolved, meta, total, pctText
             )
         }
 
@@ -1080,7 +1277,7 @@ object PokemonEvaluator {
             val reason = "$parts · 공$atk ($total/45 · $pctText) 예비 육성/보관${evolvedSuffix(master)}"
             return protectRare(
                 result(HEADLINE_RAID, reason, RecommendationType.RAID_MASTER, "보관 추천"),
-                cfg, isShiny, hasBackground, isPurified, isDynamax, isGigantamax, isLucky, catchYear, effectiveOldCatch, meta, total, pctText
+                cfg, isShiny, hasBackground, isPurified, isDynamax, isGigantamax, isLucky, catchYear, effectiveOldCatch, isCostume, effectiveMegaEvolved, meta, total, pctText
             )
         }
 
@@ -1094,7 +1291,7 @@ object PokemonEvaluator {
         }
         return protectRare(
             result(HEADLINE_TRANSFER, reason, RecommendationType.TRANSFER, "박사행"),
-            cfg, isShiny, hasBackground, isPurified, isDynamax, isGigantamax, isLucky, catchYear, effectiveOldCatch, meta, total, pctText
+            cfg, isShiny, hasBackground, isPurified, isDynamax, isGigantamax, isLucky, catchYear, effectiveOldCatch, isCostume, effectiveMegaEvolved, meta, total, pctText
         )
     }
 
@@ -1130,7 +1327,7 @@ object PokemonEvaluator {
     }
 
     /**
-     * 특수개체 예외 보호: 거다이맥스 / 다이맥스 / 반짝반짝 / ~2020 포획 / 스페셜 배경 / 이로치.
+     * 특수개체 예외 보호: 메가진화 보유 / 거다이맥스 / 다이맥스 / 의상 / 반짝반짝 / ~2020 포획 / 스페셜 배경 / 이로치.
      * 보호 설정이 ON이고 판정이 박사행이면 보관/소장/반짝교환용으로 전환한다.
      */
     private fun protectRare(
@@ -1144,6 +1341,8 @@ object PokemonEvaluator {
         isLucky: Boolean,
         catchYear: Int?,
         isOldCatch: Boolean,
+        isCostume: Boolean,
+        isMegaEvolved: Boolean,
         meta: PokemonMeta?,
         total: Int,
         pctText: String
@@ -1163,18 +1362,22 @@ object PokemonEvaluator {
             isLucky = isLucky,
             catchYear = catchYear,
             isOldCatch = isOldCatch,
+            isCostume = isCostume,
+            isMegaEvolved = isMegaEvolved,
             oldCatchAdvice = oldCatchAdvice,
             formLabel = eval.formLabel ?: meta?.formLabel
         )
         if (!cfg.protectShinyAndBackground) return flagged
-        val hasSpecial = isShiny || hasBackground || isDynamax || isGigantamax || isLucky || isOldCatch
+        val hasSpecial = isShiny || hasBackground || isDynamax || isGigantamax || isLucky || isOldCatch || isCostume || isMegaEvolved
         if (!hasSpecial) return flagged
         if (flagged.type != RecommendationType.TRANSFER) return flagged
 
         val yearLabel = catchYear?.let { "${it}년" } ?: "~${cfg.oldCatchMaxYear}년"
         val tags = buildList {
+            if (isMegaEvolved) add("🧬 메가진화 보유")
             if (isGigantamax) add("🔥 거다이맥스")
             else if (isDynamax) add("⚡ 다이맥스")
+            if (isCostume) add("🎀 의상")
             if (isLucky) add("🌟 반짝반짝")
             if (isOldCatch) add("📅 $yearLabel 포획")
             if (hasBackground) add("🖼️ 스페셜 배경")
@@ -1182,17 +1385,20 @@ object PokemonEvaluator {
         }.joinToString(" · ")
 
         val actionTag = when {
+            isMegaEvolved -> "메가 보유"
             isOldCatch -> "반짝교환용"
             isLucky -> "소장/육성"
-            isGigantamax || hasBackground -> "소장/보관"
+            isGigantamax || isCostume || hasBackground -> "소장/보관"
             isShiny -> "보관/교환"
             else -> "보관 추천"
         }
         val headline = when {
+            isMegaEvolved -> "🧬 메가진화 보유 개체 보관"
             isOldCatch -> "📅 $yearLabel 포획 보관 (반짝교환용)"
             isLucky -> "🌟 반짝반짝 보관 추천 (모래 50% 할인)"
             isGigantamax -> "🔥 거다이맥스 보관 추천"
             isDynamax -> "⚡ 다이맥스 보관 추천"
+            isCostume -> "🎀 의상 포켓몬 소장 추천"
             hasBackground -> "🖼️ 스페셜 배경 소장 추천"
             else -> "✨ 이로치 보관 / 교환 추천"
         }

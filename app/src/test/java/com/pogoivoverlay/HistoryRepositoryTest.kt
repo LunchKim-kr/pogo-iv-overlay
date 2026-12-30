@@ -173,4 +173,56 @@ class HistoryRepositoryTest {
             tmp.delete()
         }
     }
+
+    @Test
+    fun costumeMegaAndManualEditArePersistedAndPreservedOnRescan() {
+        val tmp = File.createTempFile("history_manual_edit_test", ".json")
+        try {
+            HistoryRepository.replaceAllForTest(emptyList(), tmp)
+            val edited = sampleEntry(1L, "리자드", 75.0).copy(
+                speciesId = "charmeleon",
+                cp = 982,
+                atk = 10,
+                def = 12,
+                sta = 12,
+                familyKey = "FAMILY_CHARMANDER",
+                isCostume = true,
+                isMegaEvolved = true,
+                manuallyEdited = true
+            )
+            HistoryRepository.addOrMerge(edited)
+
+            // JSON 왕복 확인
+            val parsed = HistoryRepository.parseJson(HistoryRepository.toJson(HistoryRepository.all())).first()
+            assertTrue(parsed.isCostume)
+            assertTrue(parsed.isMegaEvolved)
+            assertTrue(parsed.manuallyEdited)
+            assertTrue(parsed.tagLine!!.contains("🧬 메가"))
+            assertTrue(parsed.tagLine!!.contains("🎀 의상"))
+
+            // 동일 물리 개체(CP·IV·계열 동일)를 잘못된 종('파이리')으로 재스캔해도 사용자 수정값 유지
+            val autoRescan = sampleEntry(2L, "파이리", 75.0).copy(
+                speciesId = "charmander",
+                cp = 982,
+                atk = 10,
+                def = 12,
+                sta = 12,
+                familyKey = "FAMILY_CHARMANDER",
+                isCostume = false,
+                isMegaEvolved = false,
+                manuallyEdited = false
+            )
+            val (result, merged) = HistoryRepository.addOrMerge(autoRescan)
+            assertTrue(merged)
+            assertEquals(1L, result.id)
+            assertEquals("charmeleon", result.speciesId)
+            assertEquals("리자드", result.name)
+            assertTrue(result.isCostume)
+            assertTrue(result.isMegaEvolved)
+            assertTrue(result.manuallyEdited)
+            assertEquals(1, HistoryRepository.all().size)
+        } finally {
+            tmp.delete()
+        }
+    }
 }

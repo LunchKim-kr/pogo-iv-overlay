@@ -60,6 +60,10 @@ class IvAnalyzer : AutoCloseable {
         /** 📅 포획 연도 및 20년 이전(기준 연도 이하) 오래된 포획 여부. */
         val catchYear: Int? = null,
         val isOldCatch: Boolean = false,
+        /** 🎀 의상(코스튬) 포켓몬. */
+        val isCostume: Boolean = false,
+        /** 🧬 이미 메가진화한 포켓몬(메가 레벨/메가 폼). */
+        val isMegaEvolved: Boolean = false,
         /** 분할 화면에서 인식된 패널 좌표(전체 화면이면 null). */
         val detectedPaneRect: ScreenRegionDetector.PaneRect? = null,
         /** 화면에서 읽은 한국어 타입 id(예: ["grass", "poison"]). */
@@ -101,18 +105,22 @@ class IvAnalyzer : AutoCloseable {
      * Analyzes one screenshot. Must be called from a background thread (uses Tasks.await).
      */
     fun analyze(bitmap: Bitmap): Analysis {
+        val topCpBand = recognizeTopCpBand(bitmap)
         val full = recognizeText(bitmap)
         val band = recognizeMiddleUpperBand(bitmap)
-        val allLines = ArrayList<OcrLine>(band.lines.size + full.lines.size)
+        val allLines = ArrayList<OcrLine>(topCpBand.lines.size + band.lines.size + full.lines.size)
+        allLines.addAll(topCpBand.lines)
         allLines.addAll(band.lines)
         allLines.addAll(full.lines)
         val allText = buildString {
+            if (topCpBand.text.isNotBlank()) append(topCpBand.text).append('\n')
             if (band.text.isNotBlank()) append(band.text).append('\n')
             if (full.text.isNotBlank()) append(full.text)
         }.trim()
 
         val bars = detectBars(bitmap)
-        val cp = parseCp(allText, allLines, bitmap.height)
+        val cp = parseCp(topCpBand.text, topCpBand.lines, bitmap.height)
+            ?: parseCp(allText, allLines, bitmap.height)
         val formHint = VisualFeatureDetector.regionFormIn(allText)
         val typeIds = parseTypes(allLines, bitmap.height)
         val shinyFromOcr = VisualFeatureDetector.shinyKeywordIn(allText)
@@ -122,6 +130,8 @@ class IvAnalyzer : AutoCloseable {
         val shadowFromOcr = VisualFeatureDetector.shadowKeywordIn(allText)
         val dynamaxFromOcr = VisualFeatureDetector.dynamaxKeywordIn(allText)
         val gigantamaxFromOcr = VisualFeatureDetector.gigantamaxKeywordIn(allText)
+        val costumeFromOcr = VisualFeatureDetector.costumeKeywordIn(allText)
+        val megaFromOcr = VisualFeatureDetector.megaEvolvedKeywordIn(allText)
 
         // 시각 판정용 480px 축소 픽셀 버퍼를 한 번만 만들어 재사용한다(속도·메모리 절약).
         val smallFrame = extractSmallFrame(bitmap, 480)
@@ -130,8 +140,30 @@ class IvAnalyzer : AutoCloseable {
         } else {
             VisualFeatureDetector.ShadowResult(shadowFromOcr, if (shadowFromOcr) 1.0 else 0.0, 0.0, 0.0, 0.0, shadowFromOcr)
         }
-        // 정화된 포켓몬은 그림자로 오인하지 않도록 보호 (명시적 '정화' 버튼/화풀이 OCR이 없을 때)
-        val isShadow = (shadowFromOcr || shadowVisual.detected) && !(purifiedFromOcr && !shadowFromOcr)
+        val maxVisual = if (smallFrame != null) {
+            VisualFeatureDetector.detectMaxForm(
+                pixels = smallFrame.pixels,
+                width = smallFrame.width,
+                height = smallFrame.height,
+                ocrDynamax = dynamaxFromOcr,
+                ocrGigantamax = gigantamaxFromOcr,
+                isShadowHint = shadowFromOcr || shadowVisual.salmonButtonFraction >= 0.08
+            )
+        } else {
+            VisualFeatureDetector.MaxFormResult(dynamaxFromOcr || gigantamaxFromOcr, gigantamaxFromOcr, false, 0.0)
+        }
+        // 그림자와 다이맥스/거다이맥스는 포켓몬 GO에서 100% 상호 배타이므로 최종 상태를 하나로 확정한다.
+        val resolvedShadowMax = VisualFeatureDetector.resolveShadowAndMax(
+            shadowVisual = shadowVisual,
+            maxVisual = maxVisual,
+            shadowFromOcr = shadowFromOcr,
+            purifiedFromOcr = purifiedFromOcr,
+            dynamaxFromOcr = dynamaxFromOcr,
+            gigantamaxFromOcr = gigantamaxFromOcr
+        )
+        val isShadow = resolvedShadowMax.isShadow
+        val isDynamax = resolvedShadowMax.isDynamax
+        val isGigantamax = resolvedShadowMax.isGigantamax
         val purifiedResult = VisualFeatureDetector.detectPurified(purifiedFromOcr, isShadow)
         val isPurified = purifiedResult.detected
 
@@ -143,24 +175,33 @@ class IvAnalyzer : AutoCloseable {
         val isLucky = luckyFromOcr || luckyVisual.detected
         val luckyFromVisual = !luckyFromOcr && luckyVisual.detected
 
-        val maxResult = if (smallFrame != null) {
-            VisualFeatureDetector.detectMaxForm(smallFrame.pixels, smallFrame.width, smallFrame.height, dynamaxFromOcr, gigantamaxFromOcr)
-        } else {
-            VisualFeatureDetector.MaxFormResult(dynamaxFromOcr || gigantamaxFromOcr, gigantamaxFromOcr, false, 0.0)
-        }
-        val isDynamax = maxResult.isDynamax
-        val isGigantamax = maxResult.isGigantamax
-
         val lineNames = allLines.map { it.text }
+        val nameTop = (bitmap.height * 0.25f).toInt()
+        val nameBottom = (bitmap.height * 0.58f).toInt()
+        val nameBandLines = allLines.filter { line ->
+            val t = line.top ?: return@filter false
+            t in nameTop..nameBottom
+        }.map { it.text }
         val catchYear = VisualFeatureDetector.parseCatchYear(allText, lineNames)
         val isOldCatch = EvaluatorSettings.current().isOldCatchYear(catchYear)
-        val meta = PokemonDatabase.findByNameLines(lineNames, formHint, typeIds, isShadow)
-            ?: PokemonDatabase.findByName(allText)?.let { m ->
-                var picked = if (formHint != null) PokemonDatabase.formByLabel(m, formHint) ?: m else m
-                if (typeIds.isNotEmpty()) picked = PokemonDatabase.matchFormByTypes(picked, typeIds) ?: picked
-                if (isShadow) picked = PokemonDatabase.shadowFormOf(picked) ?: picked
-                picked
-            }
+        val meta = PokemonDatabase.findByNameRanked(
+            allLines = lineNames,
+            nameBandLines = nameBandLines,
+            fullText = allText,
+            formHint = formHint,
+            typeIds = typeIds,
+            shadow = isShadow,
+            cp = cp,
+            atk = if (bars.detected) bars.atk else null,
+            def = if (bars.detected) bars.def else null,
+            sta = if (bars.detected) bars.sta else null
+        ) ?: PokemonDatabase.findByName(allText)?.let { m ->
+            var picked = if (formHint != null) PokemonDatabase.formByLabel(m, formHint) ?: m else m
+            if (typeIds.isNotEmpty()) picked = PokemonDatabase.matchFormByTypes(picked, typeIds) ?: picked
+            if (isShadow) picked = PokemonDatabase.shadowFormOf(picked) ?: picked
+            picked
+        }
+        val isMegaEvolved = (meta?.isMegaOrPrimal == true) || megaFromOcr
         // 이로치: OCR 문구 우선, 없으면 설정 ON 시 대표색 차이가 큰 종에 한해 색 추정
         val colorEnabled = EvaluatorSettings.current().enableColorShinyDetection
         val shinyColor = if (colorEnabled && smallFrame != null && !isShadow && meta != null && meta.shinyDistinct) {
@@ -179,13 +220,21 @@ class IvAnalyzer : AutoCloseable {
         }
         val note = buildString {
             if (shinyFromColor) append("색상 이로치 추정(").append((shinyColor.shinyCloserFraction * 100).toInt()).append("%)")
-            if (maxResult.fromVisual) {
+            if (resolvedShadowMax.maxFromVisual) {
                 if (isNotEmpty()) append(" · ")
                 append("맥스 배경 감지")
             }
             if (isPurified) {
                 if (isNotEmpty()) append(" · ")
                 append("정화됨 인식")
+            }
+            if (costumeFromOcr) {
+                if (isNotEmpty()) append(" · ")
+                append("의상 감지")
+            }
+            if (isMegaEvolved) {
+                if (isNotEmpty()) append(" · ")
+                append("메가진화 보유")
             }
         }.takeIf { it.isNotEmpty() }
         return Analysis(
@@ -215,11 +264,13 @@ class IvAnalyzer : AutoCloseable {
             isPurified = isPurified,
             isDynamax = isDynamax,
             isGigantamax = isGigantamax,
-            maxFromVisual = maxResult.fromVisual,
+            maxFromVisual = resolvedShadowMax.maxFromVisual,
             isLucky = isLucky,
             luckyFromVisual = luckyFromVisual,
             catchYear = catchYear,
             isOldCatch = isOldCatch,
+            isCostume = costumeFromOcr,
+            isMegaEvolved = isMegaEvolved,
             typeIds = typeIds,
             heightM = heightM,
             weightKg = weightKg,
@@ -388,13 +439,17 @@ class IvAnalyzer : AutoCloseable {
         val h = bitmap.height
         if (w < 40 || h < 80) return null
 
-        val cpRes = recognizeCropBand(bitmap, 0.02f, 0.19f, latinFirstOnly = true)
+        val cpRes = recognizeTopCpBand(bitmap, bottomRatio = 0.22f, includeHighContrastRetry = false)
         val cp = parseCp(cpRes.text, cpRes.lines, h) ?: return null
         if (cp !in candidateCps) return null
 
-        val nameRes = recognizeCropBand(bitmap, 0.32f, 0.56f, latinFirstOnly = false)
-        val meta = PokemonDatabase.findByNameLines(nameRes.lines.map { it.text })
-            ?: PokemonDatabase.findByName(nameRes.text)
+        val nameRes = recognizeCropBand(bitmap, 0.30f, 0.58f, latinFirstOnly = false)
+        val meta = PokemonDatabase.findByNameRanked(
+            allLines = nameRes.lines.map { it.text },
+            nameBandLines = nameRes.lines.map { it.text },
+            fullText = nameRes.text,
+            cp = cp
+        ) ?: PokemonDatabase.findByName(nameRes.text)
         return QuickIdentity(cp = cp, meta = meta, ocrOk = cpRes.text.isNotBlank())
     }
 
@@ -540,48 +595,138 @@ class IvAnalyzer : AutoCloseable {
 
     // ---------------------------------------------------------------- CP
 
-    private val cpRegex = Regex("(?i)\\bCP\\s*[:.]?\\s*([0-9OolI]{2,5})\\b")
-    private val cpLooseRegex = Regex("(?i)CP[^0-9]{0,3}([0-9]{2,5})")
-    private val dateRegex = Regex("\\d{4}\\s*[-./]\\s*\\d{1,2}|\\d{1,2}\\s*:\\s*\\d{2}")
-    private val numberRegex = Regex("\\d{2,5}")
+    /**
+     * 상단 CP 영역(x = 8%..92%, y = 0%..24%)을 잘라 업스케일(분할화면 대응) 후 Latin OCR로 읽는다.
+     * 1차에서 CP 숫자가 잡히지 않으면 밝은 흰색 글자만 추출한 고대비 이진화 이미지로 1회 재시도한다.
+     */
+    private fun recognizeTopCpBand(
+        bitmap: Bitmap,
+        bottomRatio: Float = 0.24f,
+        includeHighContrastRetry: Boolean = true
+    ): OcrResult {
+        val w = bitmap.width
+        val h = bitmap.height
+        if (w < 40 || h < 60) return OcrResult("", emptyList())
+        val left = (w * 0.08f).toInt().coerceIn(0, w - 1)
+        val right = (w * 0.92f).toInt().coerceIn(left + 1, w)
+        val top = 0
+        val bottom = (h * bottomRatio).toInt().coerceIn(1, h)
+        val cropW = right - left
+        val cropH = bottom - top
+        if (cropW < 24 || cropH < 16) return OcrResult("", emptyList())
 
-    private fun parseCp(text: String, lines: List<OcrLine>, bitmapHeight: Int): Int? {
-        cpRegex.find(text)?.let { m ->
-            normalizeNumber(m.groupValues[1])?.let { v ->
-                if (v in 10..6500) return v
+        val recognizer = latinRecognizer ?: koreanRecognizer ?: return OcrResult("", emptyList())
+        var crop: Bitmap? = null
+        var scaled: Bitmap? = null
+        var contrast: Bitmap? = null
+        return try {
+            crop = Bitmap.createBitmap(bitmap, left, top, cropW, cropH)
+            val desiredScale = if (w < 700) 2.2f else 1.8f
+            val maxW = 1400f
+            val scale = minOf(desiredScale, maxW / cropW.toFloat()).coerceAtLeast(1.0f)
+            val work = if (scale > 1.05f) {
+                Bitmap.createScaledBitmap(
+                    crop,
+                    maxOf(1, Math.round(cropW * scale)),
+                    maxOf(1, Math.round(cropH * scale)),
+                    true
+                ).also { scaled = it }
+            } else {
+                crop
             }
-        }
-        cpLooseRegex.find(text)?.let { m ->
-            normalizeNumber(m.groupValues[1])?.let { v ->
-                if (v in 10..6500) return v
-            }
-        }
-        // Fallback: CP is shown at the very top of the appraisal screen.
-        val topLimit = bitmapHeight * 0.24f
-        for (line in lines) {
-            val top = line.top ?: continue
-            if (top > topLimit) continue
-            if (dateRegex.containsMatchIn(line.text)) continue
-            if (line.text.contains("CP", ignoreCase = true)) {
-                normalizeNumber(cpLooseRegex.find(line.text)?.groupValues?.getOrNull(1) ?: continue)?.let { v ->
-                    if (v in 10..6500) return v
+
+            fun runLatin(target: Bitmap): OcrResult {
+                val sb = StringBuilder()
+                val outLines = ArrayList<OcrLine>()
+                try {
+                    val img = InputImage.fromBitmap(target, 0)
+                    val res: Text = Tasks.await(recognizer.process(img), 4, TimeUnit.SECONDS)
+                    if (res.text.isNotBlank()) {
+                        sb.append(res.text).append('\n')
+                        for (block in res.textBlocks) {
+                            for (line in block.lines) {
+                                val t = line.text.trim()
+                                if (t.isNotEmpty()) {
+                                    val mappedTop = line.boundingBox?.top?.let { bTop ->
+                                        top + Math.round(bTop / scale)
+                                    } ?: top
+                                    outLines.add(OcrLine(t, mappedTop))
+                                }
+                            }
+                        }
+                    }
+                } catch (ie: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                } catch (_: Throwable) {
                 }
+                return OcrResult(sb.toString(), outLines)
             }
-            val match = numberRegex.find(line.text) ?: continue
-            val v = match.value.toIntOrNull() ?: continue
-            if (v in 10..6500) return v
+
+            val first = runLatin(work)
+            if (parseCp(first.text, first.lines, h) != null || !includeHighContrastRetry) {
+                return first
+            }
+
+            // 1차 실패 시 밝은 흰색 CP 글자만 남긴 고대비 이진화 패스 재시도
+            val hc = createHighContrastWhiteTextBitmap(work).also { contrast = it } ?: return first
+            val second = runLatin(hc)
+            val mergedText = buildString {
+                if (second.text.isNotBlank()) append(second.text).append('\n')
+                if (first.text.isNotBlank()) append(first.text)
+            }
+            val mergedLines = ArrayList<OcrLine>(second.lines.size + first.lines.size).apply {
+                addAll(second.lines)
+                addAll(first.lines)
+            }
+            OcrResult(mergedText, mergedLines)
+        } catch (_: Throwable) {
+            OcrResult("", emptyList())
+        } finally {
+            try {
+                if (contrast != null && !contrast!!.isRecycled) contrast!!.recycle()
+            } catch (_: Throwable) {
+            }
+            try {
+                if (scaled != null && scaled !== crop && !scaled!!.isRecycled) scaled!!.recycle()
+            } catch (_: Throwable) {
+            }
+            try {
+                if (crop != null && crop !== bitmap && !crop!!.isRecycled) crop!!.recycle()
+            } catch (_: Throwable) {
+            }
         }
-        return null
     }
 
-    private fun normalizeNumber(raw: String): Int? {
-        val fixed = raw
-            .replace('O', '0')
-            .replace('o', '0')
-            .replace('l', '1')
-            .replace('I', '1')
-        return fixed.toIntOrNull()
+    /** 밝은 흰색 글자(CP)를 검은색으로, 배경 하늘을 흰색으로 이진화해 OCR 대비를 높인다. */
+    private fun createHighContrastWhiteTextBitmap(src: Bitmap): Bitmap? {
+        return try {
+            val w = src.width
+            val h = src.height
+            if (w <= 0 || h <= 0) return null
+            val px = IntArray(w * h)
+            src.getPixels(px, 0, w, 0, 0, w, h)
+            for (i in px.indices) {
+                val p = px[i]
+                val r = (p shr 16) and 0xFF
+                val g = (p shr 8) and 0xFF
+                val b = p and 0xFF
+                val mn = minOf(r, g, b)
+                val mx = maxOf(r, g, b)
+                val isBrightWhite = mn >= 190 && (mx - mn) <= 55
+                px[i] = if (isBrightWhite) 0xFF000000.toInt() else 0xFFFFFFFF.toInt()
+            }
+            Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888)
+        } catch (_: Throwable) {
+            null
+        }
     }
+
+    private fun parseCp(text: String, lines: List<OcrLine>, bitmapHeight: Int): Int? =
+        VisualFeatureDetector.parseCpFromOcr(
+            text = text,
+            positionedLines = lines.map { it.text to it.top },
+            bitmapHeight = bitmapHeight
+        )
 
     // ---------------------------------------------------------------- Types
 
