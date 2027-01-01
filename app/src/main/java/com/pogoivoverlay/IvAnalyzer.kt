@@ -34,6 +34,14 @@ class IvAnalyzer : AutoCloseable {
         val barsDetected: Boolean,
         val barsFound: Int,
         val ocrOk: Boolean,
+        /** 막대 값을 믿어도 되는지. false면 사용자가 확인하기 전에는 저장하지 않는다. */
+        val barsConfident: Boolean = false,
+        /** 화면에서 읽은 최대 HP(CP·IV 일치 확인용). */
+        val maxHp: Int? = null,
+        /** 그림자/맥스 여부를 화면만으로 정하지 못했는지. */
+        val formUncertain: Boolean = false,
+        /** 진단 내보내기용 측정값(OCR 원문은 담지 않는다). */
+        val measurements: Measurements? = null,
         /** ✨ 이로치(OCR 문구 '이로치'/'Shiny' 또는 대표색 비교). */
         val isShiny: Boolean = false,
         /** 이로치 판단에 OCR 문구가 쓰였는지. */
@@ -80,6 +88,22 @@ class IvAnalyzer : AutoCloseable {
         val visualNote: String? = null
     )
 
+    /** 판정에 쓴 측정값. 좌표는 모두 분석한 창 기준 0~1. */
+    data class Measurements(
+        val width: Int,
+        val height: Int,
+        val bars: BarDetector.Result,
+        val cpCandidates: List<CpReader.Candidate>,
+        val cpLeft: Float?,
+        val cpRight: Float?,
+        val shadow: VisualFeatureDetector.ShadowResult,
+        val magentaSkyFraction: Double,
+        val shadowFromOcr: Boolean,
+        val maxFromOcr: Boolean,
+        /** 가린 화면 조각(PNG). 메모리에만 두며 사용자가 내보낼 때만 파일로 쓴다. */
+        val maskedPng: ByteArray?
+    )
+
     /** 자동 화면 감지 배너용 초경량 식별 결과. */
     data class QuickIdentity(
         val cp: Int,
@@ -87,7 +111,14 @@ class IvAnalyzer : AutoCloseable {
         val ocrOk: Boolean
     )
 
-    private data class OcrLine(val text: String, val top: Int?)
+    private data class OcrLine(
+        val text: String,
+        val top: Int?,
+        val left: Int? = null,
+        val right: Int? = null,
+        val bottom: Int? = null,
+        val source: String = ""
+    )
 
     private val koreanRecognizer: TextRecognizer? = try {
         TextRecognition.getClient(KoreanTextRecognizerOptions.Builder().build())
@@ -110,8 +141,8 @@ class IvAnalyzer : AutoCloseable {
         val band = recognizeMiddleUpperBand(bitmap)
         val allLines = ArrayList<OcrLine>(topCpBand.lines.size + band.lines.size + full.lines.size)
         allLines.addAll(topCpBand.lines)
-        allLines.addAll(band.lines)
-        allLines.addAll(full.lines)
+        allLines.addAll(band.lines.map { it.copy(source = "band") })
+        allLines.addAll(full.lines.map { it.copy(source = "full") })
         val allText = buildString {
             if (topCpBand.text.isNotBlank()) append(topCpBand.text).append('\n')
             if (band.text.isNotBlank()) append(band.text).append('\n')
@@ -119,8 +150,13 @@ class IvAnalyzer : AutoCloseable {
         }.trim()
 
         val bars = detectBars(bitmap)
-        val cp = parseCp(topCpBand.text, topCpBand.lines, bitmap.height)
-            ?: parseCp(allText, allLines, bitmap.height)
+        val cpCandidates = CpReader.candidates(
+            allLines.map { CpReader.Line(it.text, it.top, it.source) },
+            bitmap.height
+        )
+        val maxHp = CpReader.parseMaxHp(allLines.map { it.text })
+        // 종을 찾을 때 쓸 1차 CP. 종과 IV를 알게 된 뒤 아래에서 후보를 다시 비교한다.
+        val firstCp = cpCandidates.firstOrNull()?.value ?: parseCp(allText, allLines, bitmap.height)
         val formHint = VisualFeatureDetector.regionFormIn(allText)
         val typeIds = parseTypes(allLines, bitmap.height)
         val shinyFromOcr = VisualFeatureDetector.shinyKeywordIn(allText)
@@ -147,7 +183,8 @@ class IvAnalyzer : AutoCloseable {
                 height = smallFrame.height,
                 ocrDynamax = dynamaxFromOcr,
                 ocrGigantamax = gigantamaxFromOcr,
-                isShadowHint = shadowFromOcr || shadowVisual.salmonButtonFraction >= 0.08
+                // 그림자 쪽 추정으로 맥스 신호를 미리 지우지 않는다. 충돌은 resolveShadowAndMax가 정한다.
+                isShadowHint = false
             )
         } else {
             VisualFeatureDetector.MaxFormResult(dynamaxFromOcr || gigantamaxFromOcr, gigantamaxFromOcr, false, 0.0)
@@ -191,15 +228,41 @@ class IvAnalyzer : AutoCloseable {
             formHint = formHint,
             typeIds = typeIds,
             shadow = isShadow,
-            cp = cp,
-            atk = if (bars.detected) bars.atk else null,
-            def = if (bars.detected) bars.def else null,
-            sta = if (bars.detected) bars.sta else null
+            cp = firstCp,
+            atk = if (bars.confident) bars.atk else null,
+            def = if (bars.confident) bars.def else null,
+            sta = if (bars.confident) bars.sta else null
         ) ?: PokemonDatabase.findByName(allText)?.let { m ->
             var picked = if (formHint != null) PokemonDatabase.formByLabel(m, formHint) ?: m else m
             if (typeIds.isNotEmpty()) picked = PokemonDatabase.matchFormByTypes(picked, typeIds) ?: picked
             if (isShadow) picked = PokemonDatabase.shadowFormOf(picked) ?: picked
             picked
+        }
+        val cpCandidate = CpReader.choose(
+            candidates = cpCandidates,
+            meta = meta,
+            atk = if (bars.confident) bars.atk else null,
+            def = if (bars.confident) bars.def else null,
+            sta = if (bars.confident) bars.sta else null,
+            maxHp = maxHp
+        )
+        val cp = cpCandidate?.value ?: firstCp
+        val cpLine = cpCandidate?.let { c ->
+            allLines.firstOrNull { it.text in c.lineTexts && it.left != null && it.right != null }
+        }
+        // 진단 그림에는 줄 전체가 'CP 숫자'뿐인 곳만 그대로 남긴다.
+        val cpBox = allLines.firstNotNullOfOrNull { line ->
+            val left = line.left ?: return@firstNotNullOfOrNull null
+            val top = line.top ?: return@firstNotNullOfOrNull null
+            val right = line.right ?: return@firstNotNullOfOrNull null
+            val bottom = line.bottom ?: return@firstNotNullOfOrNull null
+            if (!CpReader.isCpOnly(line.text) || top > bitmap.height * 0.24f) return@firstNotNullOfOrNull null
+            BarDetector.Bounds(
+                left = left.toFloat() / bitmap.width,
+                top = top.toFloat() / bitmap.height,
+                right = right.toFloat() / bitmap.width,
+                bottom = bottom.toFloat() / bitmap.height
+            )
         }
         val isMegaEvolved = (meta?.isMegaOrPrimal == true) || megaFromOcr
         // 이로치: OCR 문구 우선, 없으면 설정 ON 시 대표색 차이가 큰 종에 한해 색 추정
@@ -248,6 +311,22 @@ class IvAnalyzer : AutoCloseable {
             barsDetected = bars.detected,
             barsFound = bars.barsFound,
             ocrOk = allText.isNotBlank(),
+            barsConfident = bars.confident,
+            maxHp = maxHp,
+            formUncertain = resolvedShadowMax.uncertain,
+            measurements = Measurements(
+                width = bitmap.width,
+                height = bitmap.height,
+                bars = bars,
+                cpCandidates = cpCandidates.take(8),
+                cpLeft = cpLine?.left?.let { it.toFloat() / bitmap.width },
+                cpRight = cpLine?.right?.let { it.toFloat() / bitmap.width },
+                shadow = shadowVisual,
+                magentaSkyFraction = maxVisual.magentaSkyFraction,
+                shadowFromOcr = shadowFromOcr,
+                maxFromOcr = dynamaxFromOcr || gigantamaxFromOcr,
+                maskedPng = DiagnosticExporter.maskedPng(bitmap, bars.bounds.takeIf { bars.confident }, cpBox)
+            ),
             isShiny = isShiny,
             shinyFromOcr = shinyFromOcr,
             shinyFromColor = shinyFromColor,
@@ -305,24 +384,41 @@ class IvAnalyzer : AutoCloseable {
             }
         }
 
+        // 확실히 읽은 막대가 다른 모든 근거보다 우선한다(추정 막대가 먼저 잡힌 창에서 멈추지 않게).
+        fun scoreOf(res: Analysis): Int = (if (res.barsConfident) 8 else 0) +
+            (if (res.barsDetected) 4 else 0) +
+            (if (res.meta != null) 3 else 0) +
+            (if (res.cp != null) 2 else 0) +
+            (if (res.ocrOk) 1 else 0)
+
+        var best: Analysis? = null
+        var bestScore = -1
         val panes = detectPanesOnBitmap(fullBitmap)
         val candidates = if (panes.size >= 2) {
             ScreenRegionDetector.orderCandidatesForTap(panes, fabCenterX, fabCenterY)
         } else {
-            val unfolded = ScreenRegionDetector.fallbackPanesIfUnfolded(w, h)
-            if (unfolded.isNotEmpty()) {
-                val base = analyze(fullBitmap)
-                if (base.barsDetected && (base.meta != null || base.cp != null) && !ScreenRegionDetector.isOwnAppText(base.fullText)) {
+            val halves = ScreenRegionDetector.fallbackPanesIfUnfolded(w, h)
+            if (halves.isEmpty()) return analyze(fullBitmap)
+            val base = analyze(fullBitmap)
+            if (!ScreenRegionDetector.isOwnAppText(base.fullText)) {
+                val bars = base.measurements?.bars?.bounds
+                if (base.barsConfident && (base.meta != null || base.cp != null) &&
+                    (bars == null || ScreenRegionDetector.spansWholeScreen(
+                        bars.left, bars.right, base.measurements.cpLeft, base.measurements.cpRight
+                    ))
+                ) {
                     return base
                 }
-                ScreenRegionDetector.orderCandidatesForTap(unfolded, fabCenterX, fabCenterY)
-            } else {
-                return analyze(fullBitmap)
+                // 막대가 한쪽 반에만 있으면 옆 창의 글자·색이 섞였을 수 있다. 창을 나눠 다시 읽고,
+                // 나눈 쪽이 더 나쁘면 전체 결과로 돌아온다.
+                best = base
+                bestScore = scoreOf(base)
             }
+            // OCR은 느리므로 막대가 실제로 보이는 창만 읽는다.
+            val withBars = (halves + ScreenRegionDetector.quadrantPanes(w, h)).filter { paneHasBars(fullBitmap, it) }
+            ScreenRegionDetector.orderCandidatesForTap(withBars.ifEmpty { halves }, fabCenterX, fabCenterY)
         }
 
-        var best: Analysis? = null
-        var bestScore = -1
         for (pane in candidates) {
             val cropped = cropPane(fullBitmap, pane) ?: continue
             val res = try {
@@ -331,19 +427,28 @@ class IvAnalyzer : AutoCloseable {
                 if (cropped !== fullBitmap && !cropped.isRecycled) cropped.recycle()
             }
             if (ScreenRegionDetector.isOwnAppText(res.fullText)) continue
-            if (res.barsDetected && (res.meta != null || res.cp != null)) {
+            val score = scoreOf(res)
+            if (res.barsConfident && (res.meta != null || res.cp != null) && score >= bestScore) {
                 return res
             }
-            val score = (if (res.barsDetected) 4 else 0) +
-                (if (res.meta != null) 3 else 0) +
-                (if (res.cp != null) 2 else 0) +
-                (if (res.ocrOk) 1 else 0)
-            if (score > bestScore) {
+            // 점수가 같으면 다른 창이 섞이지 않은 분할 결과를 전체 화면 결과보다 믿는다.
+            if (score > bestScore || (score == bestScore && best?.detectedPaneRect == null)) {
                 bestScore = score
                 best = res
             }
         }
         return best ?: analyze(fullBitmap)
+    }
+
+    private fun paneHasBars(bitmap: Bitmap, pane: ScreenRegionDetector.PaneRect): Boolean {
+        val cropped = cropPane(bitmap, pane) ?: return false
+        return try {
+            detectBars(cropped).detected
+        } catch (_: Throwable) {
+            false
+        } finally {
+            if (cropped !== bitmap && !cropped.isRecycled) cropped.recycle()
+        }
     }
 
     /** 자동 인식 배너용 분할 화면 대응 경량 OCR. */
@@ -539,7 +644,8 @@ class IvAnalyzer : AutoCloseable {
                     for (block in result.textBlocks) {
                         for (line in block.lines) {
                             val t = line.text.trim()
-                            if (t.isNotEmpty()) lines.add(OcrLine(t, line.boundingBox?.top))
+                            val box = line.boundingBox
+                            if (t.isNotEmpty()) lines.add(OcrLine(t, box?.top, box?.left, box?.right, box?.bottom))
                         }
                     }
                 }
@@ -576,7 +682,13 @@ class IvAnalyzer : AutoCloseable {
             val res = recognizeText(scaled)
             val mapped = res.lines.map { line ->
                 val mappedTop = line.top?.let { t -> top + Math.round(t / scale) } ?: top
-                OcrLine(line.text, mappedTop)
+                OcrLine(
+                    text = line.text,
+                    top = mappedTop,
+                    left = line.left?.let { Math.round(it / scale) },
+                    right = line.right?.let { Math.round(it / scale) },
+                    bottom = line.bottom?.let { top + Math.round(it / scale) }
+                )
             }
             OcrResult(res.text, mapped)
         } catch (_: Throwable) {
@@ -597,7 +709,7 @@ class IvAnalyzer : AutoCloseable {
 
     /**
      * 상단 CP 영역(x = 8%..92%, y = 0%..24%)을 잘라 업스케일(분할화면 대응) 후 Latin OCR로 읽는다.
-     * 1차에서 CP 숫자가 잡히지 않으면 밝은 흰색 글자만 추출한 고대비 이진화 이미지로 1회 재시도한다.
+     * 정식 스캔에서는 밝은 흰색 글자만 추출한 고대비 이미지로 한 번 더 읽어, 그럴듯한 오독을 걸러 낼 후보를 더한다.
      */
     private fun recognizeTopCpBand(
         bitmap: Bitmap,
@@ -635,7 +747,7 @@ class IvAnalyzer : AutoCloseable {
                 crop
             }
 
-            fun runLatin(target: Bitmap): OcrResult {
+            fun runLatin(target: Bitmap, source: String): OcrResult {
                 val sb = StringBuilder()
                 val outLines = ArrayList<OcrLine>()
                 try {
@@ -650,7 +762,17 @@ class IvAnalyzer : AutoCloseable {
                                     val mappedTop = line.boundingBox?.top?.let { bTop ->
                                         top + Math.round(bTop / scale)
                                     } ?: top
-                                    outLines.add(OcrLine(t, mappedTop))
+                                    val box = line.boundingBox
+                                    outLines.add(
+                                        OcrLine(
+                                            text = t,
+                                            top = mappedTop,
+                                            left = box?.left?.let { left + Math.round(it / scale) },
+                                            right = box?.right?.let { left + Math.round(it / scale) },
+                                            bottom = box?.bottom?.let { top + Math.round(it / scale) },
+                                            source = source
+                                        )
+                                    )
                                 }
                             }
                         }
@@ -662,21 +784,18 @@ class IvAnalyzer : AutoCloseable {
                 return OcrResult(sb.toString(), outLines)
             }
 
-            val first = runLatin(work)
-            if (parseCp(first.text, first.lines, h) != null || !includeHighContrastRetry) {
-                return first
-            }
+            val first = runLatin(work, "top")
+            if (!includeHighContrastRetry) return first
 
-            // 1차 실패 시 밝은 흰색 CP 글자만 남긴 고대비 이진화 패스 재시도
             val hc = createHighContrastWhiteTextBitmap(work).also { contrast = it } ?: return first
-            val second = runLatin(hc)
+            val second = runLatin(hc, "contrast")
             val mergedText = buildString {
-                if (second.text.isNotBlank()) append(second.text).append('\n')
-                if (first.text.isNotBlank()) append(first.text)
+                if (first.text.isNotBlank()) append(first.text).append('\n')
+                if (second.text.isNotBlank()) append(second.text)
             }
             val mergedLines = ArrayList<OcrLine>(second.lines.size + first.lines.size).apply {
-                addAll(second.lines)
                 addAll(first.lines)
+                addAll(second.lines)
             }
             OcrResult(mergedText, mergedLines)
         } catch (_: Throwable) {

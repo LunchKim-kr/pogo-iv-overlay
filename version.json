@@ -1,6 +1,6 @@
 {
-  "versionCode": 10,
-  "versionName": "3.3.0",
+  "versionCode": 11,
+  "versionName": "3.4.0",
   "apkUrl": "https://github.com/LunchKim-kr/pogo-iv-overlay/releases/download/latest-build/app-debug.apk",
-  "notes": "v3.3.0: 그림자·다이맥스 상호배타 분리 및 사용자 수정 자동 보존, 의상 포켓몬 인식/보호, 파이리·리자드 등 진화체 인식 개선(사탕/메가에너지 필터·평가 말풍선·CP 타당성), 분할화면 CP 2.2x 업스케일·고대비 OCR 강화, 메가진화 보유 개체 분류/폼 칩 추가"
+  "notes": "v3.4.0: 막대를 확실히 읽지 못하면 자동 저장하지 않고 확인 요청(박사행·일괄 삭제에서도 제외), 어둡거나 노란 화면의 막대 인식 보강, 그림자·다이맥스가 애매하면 카드에서 선택, CP 직접 수정과 보관함 기록 수정, 고친 CP·개체값을 재스캔 때 그대로 복원, 박사행 검색어를 종별로 분리, 펼친 폴드 분할화면 분석 개선, 진단 파일 공유 추가"
 }

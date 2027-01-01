@@ -36,6 +36,7 @@ import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.tabs.TabLayout
 import com.pogoivoverlay.databinding.ActivityMainBinding
+import com.pogoivoverlay.databinding.DialogEditEntryBinding
 import com.pogoivoverlay.databinding.ItemComparedEntryBinding
 import com.pogoivoverlay.databinding.ItemHistoryBinding
 import java.io.File
@@ -282,6 +283,7 @@ class MainActivity : AppCompatActivity() {
             Toast.makeText(this, R.string.toast_positions_reset, Toast.LENGTH_SHORT).show()
         }
 
+        binding.btnExportDiagnostic.setOnClickListener { confirmDiagnosticExport() }
         binding.btnScanRegion.setOnClickListener { openScanRegionConfigurator() }
         refreshScanRegionStatus()
 
@@ -443,13 +445,41 @@ class MainActivity : AppCompatActivity() {
 
         binding.btnCopyTransferQuery.setOnClickListener {
             val group = currentGroups.firstOrNull { it.groupKey == selectedGroupKey } ?: return@setOnClickListener
-            val query = group.transferSearchQuery
-            if (query.isNullOrBlank()) {
-                Toast.makeText(this, R.string.toast_transfer_query_empty, Toast.LENGTH_SHORT).show()
-                return@setOnClickListener
+            val transferIds = group.items.filter { !it.role.isKeep }.map { it.entry.id }
+
+            // 화면을 띄워 둔 사이 카드에서 값이 바뀌었을 수 있어 복사하는 순간의 기록으로 다시 만든다.
+            fun currentQueries(): PokemonComparator.TransferQueries {
+                val all = HistoryRepository.all()
+                val ids = PokemonComparator.stillTransferable(transferIds, all, binding.cbGroupFamily.isChecked).toSet()
+                return PokemonComparator.buildTransferSearchQueries(all.filter { it.id in ids }, all)
             }
-            copyToClipboard("pogo-transfer", query)
-            Toast.makeText(this, getString(R.string.toast_transfer_query_copied, query), Toast.LENGTH_LONG).show()
+
+            val queries = currentQueries().queries
+            fun copy(query: String) {
+                val latest = currentQueries()
+                if (query !in latest.queries) {
+                    Toast.makeText(this, R.string.toast_transfer_query_changed, Toast.LENGTH_SHORT).show()
+                    refreshHistoryViews()
+                    return
+                }
+                copyToClipboard("pogo-transfer", query)
+                val skipped = if (latest.skipped > 0) {
+                    "\n" + getString(R.string.toast_transfer_query_skipped, latest.skipped)
+                } else {
+                    ""
+                }
+                Toast.makeText(this, getString(R.string.toast_transfer_query_copied, query) + skipped, Toast.LENGTH_LONG).show()
+            }
+            when (queries.size) {
+                0 -> Toast.makeText(this, R.string.toast_transfer_query_empty, Toast.LENGTH_SHORT).show()
+                1 -> copy(queries.first())
+                // 종이 섞이면 이름과 CP의 짝이 깨지므로 하나씩 골라 복사한다.
+                else -> MaterialAlertDialogBuilder(this)
+                    .setTitle(R.string.dialog_transfer_query_title)
+                    .setItems(queries.toTypedArray()) { _, which -> copy(queries[which]) }
+                    .setNegativeButton(R.string.dialog_cancel, null)
+                    .show()
+            }
         }
 
         binding.btnDeleteTransfer.setOnClickListener {
@@ -461,7 +491,14 @@ class MainActivity : AppCompatActivity() {
                 .setMessage(getString(R.string.dialog_delete_transfer_message, group.title, transferIds.size))
                 .setNegativeButton(R.string.dialog_cancel, null)
                 .setPositiveButton(R.string.dialog_delete) { _, _ ->
-                    val deleted = HistoryRepository.deleteMany(transferIds)
+                    // 확인 창이 떠 있는 동안 카드에서 값이 바뀌었을 수 있어 최신 기록으로 다시 판정한다.
+                    val deleted = HistoryRepository.deleteMany(
+                        PokemonComparator.stillTransferable(
+                            ids = transferIds,
+                            entries = HistoryRepository.all(),
+                            groupByFamily = binding.cbGroupFamily.isChecked
+                        )
+                    )
                     selectedIds.removeAll(transferIds.toSet())
                     Toast.makeText(this, getString(R.string.toast_transfer_cleaned, deleted), Toast.LENGTH_SHORT).show()
                     refreshHistoryViews()
@@ -552,7 +589,8 @@ class MainActivity : AppCompatActivity() {
             entries = filtered,
             groupByFamily = binding.cbGroupFamily.isChecked,
             config = EvaluatorSettings.current(),
-            itemSort = groupedSortMode
+            itemSort = groupedSortMode,
+            allEntries = all
         )
         if (binding.cbOnlyDuplicates.isChecked) {
             groups = groups.filter { it.items.size >= 2 }
@@ -629,6 +667,7 @@ class MainActivity : AppCompatActivity() {
         PokemonComparator.KeepRole.TRADE_CANDIDATE -> Triple(0xFFD1C4E9.toInt(), 0xFF311B92.toInt(), 0xFF4527A0.toInt())
         PokemonComparator.KeepRole.SHOWCASE_BEST -> Triple(0xFFFFECB3.toInt(), 0xFF4E342E.toInt(), 0xFF795548.toInt())
         PokemonComparator.KeepRole.BACKUP_KEEP -> Triple(0xFFC8E6C9.toInt(), 0xFF1B5E20.toInt(), 0xFF2E7D32.toInt())
+        PokemonComparator.KeepRole.NEEDS_CHECK -> Triple(0xFFFFE0B2.toInt(), 0xFF7A3E00.toInt(), 0xFFB26A00.toInt())
         PokemonComparator.KeepRole.TRANSFER -> Triple(0xFFFFCDD2.toInt(), 0xFFB71C1C.toInt(), 0xFFC62828.toInt())
     }
 
@@ -697,6 +736,8 @@ class MainActivity : AppCompatActivity() {
                 copyToClipboard("pogo-nick", nick)
                 Toast.makeText(this@MainActivity, getString(R.string.toast_nick_copied, nick), Toast.LENGTH_SHORT).show()
             }
+
+            b.btnCompEdit.setOnClickListener { showEditDialog(e) }
 
             b.btnCompDelete.setOnClickListener {
                 HistoryRepository.delete(e.id)
@@ -799,7 +840,10 @@ class MainActivity : AppCompatActivity() {
             b.tvHistoryName.text = "$orderNo${e.name}$enPart"
             val cpText = e.cp?.let { "CP $it" } ?: "CP --"
             b.tvHistorySub.text = "$cpText · 공${e.atk}/방${e.def}/체${e.sta} · ${e.ivPercentText} (${e.ivTotal}/45)"
-            val tags = e.tagLine
+            val tags = listOfNotNull(
+                if (e.needsCheck) PokemonComparator.KeepRole.NEEDS_CHECK.badge else null,
+                e.tagLine
+            ).joinToString(" · ").takeIf { it.isNotEmpty() }
             if (tags != null) {
                 b.tvHistoryTags.text = tags
                 b.tvHistoryTags.visibility = View.VISIBLE
@@ -808,12 +852,164 @@ class MainActivity : AppCompatActivity() {
             }
             b.tvHistoryRanks.text = buildRanksLine(e)
             b.historyBody.setOnClickListener { b.cbSelect.isChecked = !b.cbSelect.isChecked }
+            b.btnEditHistory.setOnClickListener { showEditDialog(e) }
             b.btnDeleteHistory.setOnClickListener {
                 HistoryRepository.delete(e.id)
                 selectedIds.remove(e.id)
                 Toast.makeText(this@MainActivity, R.string.toast_history_deleted, Toast.LENGTH_SHORT).show()
                 applyHistoryFilterAndSort()
             }
+        }
+    }
+
+    // ------------------------------------------------------------ 기록 편집
+
+    private fun showEditDialog(original: HistoryEntry) {
+        val b = DialogEditEntryBinding.inflate(layoutInflater)
+        val originalMeta = original.speciesId?.let { sid -> PokemonDatabase.all.firstOrNull { it.speciesId == sid } }
+        b.etEditName.setAdapter(
+            ArrayAdapter(this, android.R.layout.simple_list_item_1, PokemonDatabase.all.map { it.ko }.distinct())
+        )
+        b.etEditName.setText(originalMeta?.ko.orEmpty(), false)
+        b.etEditCp.setText(original.cp?.toString().orEmpty())
+        b.etEditAtk.setText(original.atk.toString())
+        b.etEditDef.setText(original.def.toString())
+        b.etEditSta.setText(original.sta.toString())
+        b.cbEditShiny.isChecked = original.isShiny
+        b.cbEditLucky.isChecked = original.isLucky
+        b.cbEditBackground.isChecked = original.hasBackground
+        b.cbEditCostume.isChecked = original.isCostume
+        b.cbEditDynamax.isChecked = original.isDynamax
+        b.cbEditGigantamax.isChecked = original.isGigantamax
+        b.cbEditPurified.isChecked = original.isPurified
+        b.cbEditMega.isChecked = original.isMegaEvolved
+        b.cbEditConfirmed.visibility = if (original.needsCheck) View.VISIBLE else View.GONE
+
+        val dialog = MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.edit_title)
+            .setView(b.root)
+            .setNegativeButton(R.string.dialog_cancel, null)
+            .setPositiveButton(R.string.edit_save, null)
+            .create()
+        dialog.setOnShowListener {
+            // 입력이 잘못됐을 때 창이 닫히지 않도록 버튼 동작을 직접 연결한다.
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val edited = readEditedEntry(b, original, originalMeta) ?: return@setOnClickListener
+                val ok = HistoryRepository.updateIfUnchanged(original, edited)
+                Toast.makeText(this, if (ok) R.string.toast_edit_saved else R.string.toast_edit_conflict, Toast.LENGTH_SHORT).show()
+                dialog.dismiss()
+                refreshHistoryViews()
+            }
+        }
+        dialog.show()
+    }
+
+    /** 편집 창의 입력을 검사하고 평가를 다시 계산한다. 잘못된 칸이 있으면 표시하고 null. */
+    private fun readEditedEntry(
+        b: DialogEditEntryBinding,
+        original: HistoryEntry,
+        originalMeta: PokemonMeta?
+    ): HistoryEntry? {
+        val name = b.etEditName.text?.toString()?.trim().orEmpty()
+        val meta = if (name == originalMeta?.ko) originalMeta else PokemonDatabase.all.firstOrNull { it.ko == name }
+        if (meta == null && name.isNotEmpty()) {
+            b.etEditName.error = getString(R.string.edit_invalid_name)
+            return null
+        }
+        val cpText = b.etEditCp.text?.toString()?.trim().orEmpty()
+        val cp = cpText.toIntOrNull()
+        if (cpText.isNotEmpty() && (cp == null || cp !in HistoryEntry.CP_RANGE)) {
+            b.etEditCp.error = getString(R.string.cp_input_invalid)
+            return null
+        }
+        val ivs = listOf(b.etEditAtk, b.etEditDef, b.etEditSta).map { field ->
+            val v = field.text?.toString()?.trim()?.toIntOrNull()
+            if (v == null || v !in 0..15) {
+                field.error = getString(R.string.edit_invalid_iv)
+                return null
+            }
+            v
+        }
+        // 그림자는 정화·맥스·메가와, 메가는 맥스와 함께일 수 없다.
+        val shadow = meta?.shadow == true
+        val megaForm = meta?.isMegaOrPrimal == true
+        val gigantamax = b.cbEditGigantamax.isChecked && !shadow && !megaForm
+        val dynamax = (b.cbEditDynamax.isChecked && !shadow && !megaForm) || gigantamax
+        val eval = PokemonEvaluator.evaluate(
+            meta = meta,
+            atkIn = ivs[0],
+            defIn = ivs[1],
+            staIn = ivs[2],
+            config = EvaluatorSettings.current(),
+            isShiny = b.cbEditShiny.isChecked,
+            hasBackground = b.cbEditBackground.isChecked,
+            isPurified = b.cbEditPurified.isChecked && !shadow,
+            isDynamax = dynamax,
+            isGigantamax = gigantamax,
+            isLucky = b.cbEditLucky.isChecked,
+            catchYear = original.catchYear,
+            isOldCatch = original.isOldCatch,
+            isCostume = b.cbEditCostume.isChecked,
+            isMegaEvolved = megaForm || (b.cbEditMega.isChecked && !shadow && !dynamax)
+        )
+        // 쇼케이스 점수는 종과 IV로 계산하므로 둘 중 하나라도 바뀌면 옛 점수를 버린다.
+        val sameBasis = meta?.speciesId == original.speciesId &&
+            ivs == listOf(original.atk, original.def, original.sta)
+        val edited = HistoryRepository.buildEntry(
+            id = original.id,
+            timestamp = original.timestamp,
+            meta = meta,
+            cp = cp,
+            eval = eval,
+            showcaseScore = if (sameBasis) original.showcaseScore else null,
+            manuallyEdited = true
+        ).copy(
+            rawSpeciesId = original.rawSpeciesId,
+            rawCp = original.rawCp,
+            rawAtk = original.rawAtk,
+            rawDef = original.rawDef,
+            rawSta = original.rawSta
+        )
+        return HistoryRepository.withReviewState(original, edited, confirmed = b.cbEditConfirmed.isChecked)
+    }
+
+    // ------------------------------------------------------------ 진단 내보내기
+
+    private fun confirmDiagnosticExport() {
+        val snapshot = DiagnosticExporter.last
+        if (snapshot == null) {
+            Toast.makeText(this, R.string.toast_diagnostic_none, Toast.LENGTH_LONG).show()
+            return
+        }
+        val preview = android.widget.ImageView(this).apply {
+            adjustViewBounds = true
+            maxHeight = Math.round(320 * resources.displayMetrics.density)
+            snapshot.measurements.maskedPng?.let { png ->
+                setImageBitmap(android.graphics.BitmapFactory.decodeByteArray(png, 0, png.size))
+            }
+        }
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.diagnostic_title)
+            .setMessage(R.string.diagnostic_message)
+            .setView(preview)
+            .setNegativeButton(R.string.dialog_cancel, null)
+            .setPositiveButton(R.string.diagnostic_share) { _, _ -> shareDiagnostic(snapshot) }
+            .show()
+    }
+
+    private fun shareDiagnostic(snapshot: DiagnosticExporter.Snapshot) {
+        try {
+            val file = DiagnosticExporter.writeZip(this, snapshot) ?: error("zip")
+            val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", file)
+            val send = Intent(Intent.ACTION_SEND).apply {
+                type = "application/zip"
+                putExtra(Intent.EXTRA_STREAM, uri)
+                clipData = ClipData.newRawUri("diagnostic", uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            startActivity(Intent.createChooser(send, getString(R.string.diagnostic_title)))
+        } catch (_: Throwable) {
+            Toast.makeText(this, R.string.toast_diagnostic_failed, Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -837,6 +1033,9 @@ class MainActivity : AppCompatActivity() {
         val entries = selectedOrder
         val n = entries.size
 
+        // 미확정 기록의 값은 보여 주되 '최고' 표시 경쟁에는 넣지 않는다.
+        fun <T> ranked(value: (HistoryEntry) -> T?): List<T?> = entries.map { if (it.needsCheck) null else value(it) }
+
         fun bestMax(values: List<Double?>): Set<Int> {
             val max = values.filterNotNull().maxOrNull() ?: return emptySet()
             return values.mapIndexedNotNull { i, v -> if (v != null && v == max) i else null }.toSet()
@@ -853,16 +1052,16 @@ class MainActivity : AppCompatActivity() {
         rows.add(CompareRow(
             "🏆 쇼케이스",
             entries.map { e -> e.showcaseScore?.let { "${it}점" } ?: "-" },
-            bestMax(entries.map { it.showcaseScore?.toDouble() })
+            bestMax(ranked { it.showcaseScore?.toDouble() })
         ))
-        rows.add(CompareRow("CP", entries.map { it.cp?.toString() ?: "-" }, bestMax(entries.map { it.cp?.toDouble() })))
-        rows.add(CompareRow("공격", entries.map { it.atk.toString() }, bestMax(entries.map { it.atk.toDouble() })))
-        rows.add(CompareRow("방어", entries.map { it.def.toString() }, bestMax(entries.map { it.def.toDouble() })))
-        rows.add(CompareRow("체력", entries.map { it.sta.toString() }, bestMax(entries.map { it.sta.toDouble() })))
+        rows.add(CompareRow("CP", entries.map { it.cp?.toString() ?: "-" }, bestMax(ranked { it.cp?.toDouble() })))
+        rows.add(CompareRow("공격", entries.map { it.atk.toString() }, bestMax(ranked { it.atk.toDouble() })))
+        rows.add(CompareRow("방어", entries.map { it.def.toString() }, bestMax(ranked { it.def.toDouble() })))
+        rows.add(CompareRow("체력", entries.map { it.sta.toString() }, bestMax(ranked { it.sta.toDouble() })))
         rows.add(CompareRow(
             "개체값 %",
             entries.map { String.format(Locale.US, "%.1f%%\n(%d/45)", it.ivPercent, it.ivTotal) },
-            bestMax(entries.map { it.ivPercent })
+            bestMax(ranked { it.ivPercent })
         ))
         rows.add(CompareRow(
             "슈퍼리그",
@@ -873,7 +1072,7 @@ class MainActivity : AppCompatActivity() {
                     "#${e.greatRank}\n($pct)$trap"
                 } else "-"
             },
-            bestMin(entries.map { it.greatRank })
+            bestMin(ranked { it.greatRank })
         ))
         rows.add(CompareRow(
             "하이퍼리그",
@@ -884,7 +1083,7 @@ class MainActivity : AppCompatActivity() {
                     "#${e.ultraRank}\n($pct)$trap"
                 } else "-"
             },
-            bestMin(entries.map { it.ultraRank })
+            bestMin(ranked { it.ultraRank })
         ))
         rows.add(CompareRow(
             "마스터 메타",
@@ -894,12 +1093,12 @@ class MainActivity : AppCompatActivity() {
                     "#${e.masterMetaRank}$tier"
                 } else "-"
             },
-            bestMin(entries.map { it.masterMetaRank })
+            bestMin(ranked { it.masterMetaRank })
         ))
         rows.add(CompareRow(
             "레이드 티어",
             entries.map { e -> e.raidTier?.let { "${it}티어" } ?: "-" },
-            bestMinTier(entries.map { it.raidTier })
+            bestMinTier(ranked { it.raidTier })
         ))
 
         val scroll = HorizontalScrollView(this)

@@ -45,6 +45,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.IntentCompat
 import com.pogoivoverlay.databinding.ItemPickerNameBinding
+import com.pogoivoverlay.databinding.ViewCpInputBinding
 import com.pogoivoverlay.databinding.ViewNamePickerBinding
 import com.pogoivoverlay.databinding.ViewOverlayButtonBinding
 import com.pogoivoverlay.databinding.ViewOverlayCardBinding
@@ -109,10 +110,24 @@ class OverlayService : Service() {
     private var curAtk = 0
     private var curDef = 0
     private var curSta = 0
-    private var curBarsDetected = false
     private var curOcrOk = true
-    private var curHistoryId: Long? = null
-    private var curHistoryCreatedAt: Long = 0L
+
+    /** 현재 카드를 만든 스캔 결과(수정 기록 복원을 취소하고 새 개체로 저장할 때 다시 쓴다). */
+    private var curScan: IvAnalyzer.Analysis? = null
+
+    /** 캡처마다 증가하는 번호. 시간 초과된 이전 캡처의 결과가 새 캡처를 끝내지 못하게 한다. */
+    @Volatile
+    private var captureGeneration = 0
+
+    /** 이 카드가 마지막으로 저장한 기록. null이면 아직 보관함에 저장하지 않은 카드다. */
+    private var curSaved: HistoryEntry? = null
+
+    /** 사용자가 '다른 개체'라고 고른 카드. 나중에 확정할 때도 기존 기록과 합치지 않는다. */
+    private var curForceNew = false
+    private var curIvVerified = false
+    private var curFormUncertain = false
+    private var curMaxHp: Int? = null
+    private var cpBinding: ViewCpInputBinding? = null
     private var curMergedIntoExisting = false
     private var curLastEval: Evaluation? = null
     private var curMiniMode = false
@@ -571,6 +586,7 @@ class OverlayService : Service() {
         binding.chipMega.setOnClickListener { toggleMegaEvolved() }
         binding.chipCostume.setOnClickListener { toggleCostume() }
         binding.tvShowcase.setOnClickListener { openShowcaseInput() }
+        binding.tvCp.setOnClickListener { openCpInput() }
 
         // 루트 뷰(binding.root)를 이동 대상으로 지정해야 창이 실제로 드래그된다!
         makeDraggable(
@@ -593,6 +609,13 @@ class OverlayService : Service() {
 
     private fun closeCard() {
         flushCurrentHistory()
+        // 카드에 딸린 입력 창이 남아 닫힌 카드의 값을 바꾸지 못하게 함께 닫고 상태를 비운다.
+        closePicker()
+        closeShowcaseInput()
+        closeCpInput()
+        curScan = null
+        curSaved = null
+        curLastEval = null
         val binding = cardBinding ?: return
         cardBinding = null
         cardParams = null
@@ -707,11 +730,10 @@ class OverlayService : Service() {
 
     private fun toggleDynamax() {
         curIsDynamax = !curIsDynamax
+        curFormUncertain = false
         if (curIsDynamax) {
             curIsMegaEvolved = false
-            if (curMeta?.shadow == true) {
-                PokemonDatabase.nonShadowFormOf(curMeta!!)?.let { curMeta = it }
-            }
+            resetToBaseForm()
         } else {
             curIsGigantamax = false
         }
@@ -723,12 +745,11 @@ class OverlayService : Service() {
 
     private fun toggleGigantamax() {
         curIsGigantamax = !curIsGigantamax
+        curFormUncertain = false
         if (curIsGigantamax) {
             curIsDynamax = true
             curIsMegaEvolved = false
-            if (curMeta?.shadow == true) {
-                PokemonDatabase.nonShadowFormOf(curMeta!!)?.let { curMeta = it }
-            }
+            resetToBaseForm()
         }
         curManuallyEdited = true
         val eval = updateCardUi()
@@ -736,8 +757,15 @@ class OverlayService : Service() {
         toast(getString(if (curIsGigantamax) R.string.toast_gigantamax_on else R.string.toast_gigantamax_off))
     }
 
+    /** 그림자·메가 폼이면 기본 폼으로 되돌린다. */
+    private fun resetToBaseForm() {
+        val meta = curMeta ?: return
+        PokemonDatabase.nonShadowFormOf(meta)?.let { curMeta = it }
+    }
+
     private fun togglePurified() {
         curIsPurified = !curIsPurified
+        curFormUncertain = false
         if (curIsPurified && curMeta?.shadow == true) {
             // 그림자 폼에서 정화를 켜면 일반(또는 동일 지역폼)으로 전환
             val normal = PokemonDatabase.nonShadowFormOf(curMeta!!)
@@ -754,11 +782,9 @@ class OverlayService : Service() {
         if (curIsMegaEvolved) {
             curIsDynamax = false
             curIsGigantamax = false
-            if (curMeta?.shadow == true) {
-                PokemonDatabase.nonShadowFormOf(curMeta!!)?.let { curMeta = it }
-            }
+            if (curMeta?.shadow == true) resetToBaseForm()
         } else if (curMeta?.isMegaOrPrimal == true) {
-            PokemonDatabase.nonShadowFormOf(curMeta!!)?.let { curMeta = it }
+            resetToBaseForm()
         }
         curManuallyEdited = true
         val eval = updateCardUi()
@@ -777,6 +803,7 @@ class OverlayService : Service() {
     private fun stopOverlayWithToast() {
         flushCurrentHistory()
         closePicker()
+        closeCpInput()
         closeShowcaseInput()
         toast(getString(R.string.toast_overlay_stopped))
         stopSelf()
@@ -977,6 +1004,7 @@ class OverlayService : Service() {
 
     private fun onSpeciesPicked(meta: PokemonMeta) {
         curMeta = meta
+        if (meta.shadow || meta.isMegaOrPrimal) curFormUncertain = false
         if (meta.shadow) {
             curIsPurified = false
             curIsDynamax = false
@@ -1002,6 +1030,73 @@ class OverlayService : Service() {
         pickerBinding = null
         pickerParams = null
         pickerAdapter = null
+        try {
+            windowManager.removeView(binding.root)
+        } catch (_: Throwable) {
+        }
+    }
+
+    // ------------------------------------------------------------ CP 직접 수정
+
+    private fun openCpInput() {
+        if (cpBinding != null || curScan == null) return
+        closePicker()
+        closeShowcaseInput()
+        val binding = try {
+            ViewCpInputBinding.inflate(LayoutInflater.from(this))
+        } catch (_: Throwable) {
+            return
+        }
+        val params = WindowManager.LayoutParams(
+            minOf(screenSize().x - dp(24), dp(280)).coerceAtLeast(dp(220)),
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.CENTER
+            softInputMode = WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE or
+                WindowManager.LayoutParams.SOFT_INPUT_ADJUST_PAN
+        }
+        curCp?.let { binding.etCp.setText(it.toString()) }
+        binding.etCp.setSelection(binding.etCp.text?.length ?: 0)
+        binding.btnCpCancel.setOnClickListener { closeCpInput() }
+        binding.btnCpApply.setOnClickListener { applyCpInput(binding) }
+        binding.etCp.setOnEditorActionListener { _, actionId, _ ->
+            if (actionId == EditorInfo.IME_ACTION_DONE) {
+                applyCpInput(binding)
+                true
+            } else {
+                false
+            }
+        }
+        try {
+            windowManager.addView(binding.root, params)
+        } catch (_: Throwable) {
+            return
+        }
+        cpBinding = binding
+        binding.etCp.requestFocus()
+    }
+
+    private fun applyCpInput(binding: ViewCpInputBinding) {
+        val value = binding.etCp.text?.toString()?.trim()?.toIntOrNull()
+        if (value == null || value !in HistoryEntry.CP_RANGE) {
+            binding.etCp.error = getString(R.string.cp_input_invalid)
+            return
+        }
+        closeCpInput()
+        if (value == curCp) return
+        curCp = value
+        curManuallyEdited = true
+        val eval = updateCardUi()
+        updateCurrentHistory(eval)
+        toast(getString(R.string.toast_cp_changed, value))
+    }
+
+    private fun closeCpInput() {
+        val binding = cpBinding ?: return
+        cpBinding = null
         try {
             windowManager.removeView(binding.root)
         } catch (_: Throwable) {
@@ -1353,6 +1448,7 @@ class OverlayService : Service() {
         PokemonComparator.KeepRole.TRADE_CANDIDATE -> 0xFFD1C4E9.toInt() to 0xFF311B92.toInt()
         PokemonComparator.KeepRole.SHOWCASE_BEST -> 0xFFFFECB3.toInt() to 0xFF4E342E.toInt()
         PokemonComparator.KeepRole.BACKUP_KEEP -> 0xFFC8E6C9.toInt() to 0xFF1B5E20.toInt()
+        PokemonComparator.KeepRole.NEEDS_CHECK -> 0xFFFFE0B2.toInt() to 0xFF7A3E00.toInt()
         PokemonComparator.KeepRole.TRANSFER -> 0xFFFFCDD2.toInt() to 0xFFB71C1C.toInt()
     }
 
@@ -1360,8 +1456,13 @@ class OverlayService : Service() {
         if (destroyed) return
         if (cardBinding != null || pickerBinding != null || showcaseBinding != null) return
         if (dismissedBannerEntryId == match.item.entry.id) return
+        // OCR이 도는 동안 수정·삭제된 기록이면 옛 값을 띄우지 않는다.
+        if (match.item.entry !in HistoryRepository.all()) {
+            hideSavedBanner()
+            return
+        }
 
-        val key = "${match.item.entry.id}:${match.item.role.name}:${match.group.items.size}:${match.rankInGroup}"
+        val key = "${match.item.entry.id}:${match.item.entry.hashCode()}:${match.item.role.name}:${match.item.reason}:${match.group.items.size}:${match.rankInGroup}"
         if (shownBannerKey == key && bannerBinding?.root?.visibility == View.VISIBLE) return
 
         val binding = ensureBanner() ?: return
@@ -1485,17 +1586,19 @@ class OverlayService : Service() {
         }
         closePicker()
         closeShowcaseInput()
+        closeCpInput()
         hideSavedBanner()
+        val generation = ++captureGeneration
         scheduleCaptureTimeout()
         handler.post capture@{
             if (destroyed) return@capture
             drainImages(reader)
             mainHandler.post main@{
-                if (destroyed) return@main
+                if (destroyed || generation != captureGeneration) return@main
                 // 캡처되는 순간에만 잠깐 숨기고, 이미지 확보 직후(분석 전) 즉시 복구한다!
                 fabBinding?.root?.visibility = View.INVISIBLE
                 cardBinding?.root?.visibility = View.GONE
-                handler.postDelayed({ acquireAndAnalyze(reader, 0) }, 120)
+                handler.postDelayed({ acquireAndAnalyze(reader, 0, generation) }, 120)
             }
         }
     }
@@ -1514,6 +1617,8 @@ class OverlayService : Service() {
         captureTimeout?.let { mainHandler.removeCallbacks(it) }
         val timeout = Runnable {
             if (pendingCapture.compareAndSet(true, false)) {
+                // 실패라고 알린 뒤에 늦게 끝난 분석이 카드를 열거나 저장하지 못하게 한다.
+                captureGeneration++
                 restoreOverlayVisibility()
                 toast(getString(R.string.card_capture_failed))
             }
@@ -1522,8 +1627,8 @@ class OverlayService : Service() {
         mainHandler.postDelayed(timeout, 25000L)
     }
 
-    private fun acquireAndAnalyze(reader: ImageReader, attempt: Int) {
-        if (destroyed || !pendingCapture.get()) return
+    private fun acquireAndAnalyze(reader: ImageReader, attempt: Int, generation: Int) {
+        if (destroyed || !pendingCapture.get() || generation != captureGeneration) return
         val image: Image? = try {
             reader.acquireLatestImage()
         } catch (_: Throwable) {
@@ -1531,9 +1636,9 @@ class OverlayService : Service() {
         }
         if (image == null) {
             if (attempt < 25) {
-                captureHandler?.postDelayed({ acquireAndAnalyze(reader, attempt + 1) }, 50L)
+                captureHandler?.postDelayed({ acquireAndAnalyze(reader, attempt + 1, generation) }, 50L)
             } else {
-                finishCaptureWithoutResult()
+                finishCaptureWithoutResult(generation)
             }
             return
         }
@@ -1551,10 +1656,10 @@ class OverlayService : Service() {
         }
 
         // 핵심 버그 수정: 프레임 1장을 확보한 직후, 느린 OCR이 끝나기 전에 IV 버튼을 즉시 다시 보여 준다!
-        mainHandler.post { setFabAnalyzing(true) }
+        mainHandler.post { if (generation == captureGeneration) setFabAnalyzing(true) }
 
         if (bitmap == null) {
-            finishCaptureWithoutResult()
+            finishCaptureWithoutResult(generation)
             return
         }
 
@@ -1575,7 +1680,7 @@ class OverlayService : Service() {
         }
 
         mainHandler.post {
-            if (destroyed) return@post
+            if (destroyed || generation != captureGeneration) return@post
             captureTimeout?.let { mainHandler.removeCallbacks(it) }
             captureTimeout = null
             pendingCapture.set(false)
@@ -1588,9 +1693,9 @@ class OverlayService : Service() {
         }
     }
 
-    private fun finishCaptureWithoutResult() {
+    private fun finishCaptureWithoutResult(generation: Int) {
         mainHandler.post {
-            if (destroyed) return@post
+            if (destroyed || generation != captureGeneration) return@post
             captureTimeout?.let { mainHandler.removeCallbacks(it) }
             captureTimeout = null
             if (pendingCapture.compareAndSet(true, false)) {
@@ -1624,13 +1729,35 @@ class OverlayService : Service() {
 
     // ------------------------------------------------------------ result card
 
-    private fun showResult(analysis: IvAnalyzer.Analysis) {
+    /** [forceNew]면 이전 수정 기록과 합치지 않고 스캔한 값 그대로 새 개체로 저장한다. */
+    private fun showResult(analysis: IvAnalyzer.Analysis, forceNew: Boolean = false) {
+        closePicker()
+        closeShowcaseInput()
+        closeCpInput()
+        curScan = analysis
+        curSaved = null
+        curForceNew = forceNew
+        curIvVerified = analysis.barsConfident
+        curFormUncertain = analysis.formUncertain
+        curMaxHp = analysis.maxHp
+        DiagnosticExporter.last = analysis.measurements?.let { m ->
+            DiagnosticExporter.Snapshot(
+                measurements = m,
+                speciesId = analysis.meta?.speciesId,
+                cp = analysis.cp,
+                maxHp = analysis.maxHp,
+                isShadow = analysis.isShadow,
+                isDynamax = analysis.isDynamax,
+                isGigantamax = analysis.isGigantamax,
+                formUncertain = analysis.formUncertain,
+                splitPane = analysis.detectedPaneRect != null
+            )
+        }
         curMeta = analysis.meta
         curCp = analysis.cp
         curAtk = analysis.atk.coerceIn(0, 15)
         curDef = analysis.def.coerceIn(0, 15)
         curSta = analysis.sta.coerceIn(0, 15)
-        curBarsDetected = analysis.barsDetected
         curOcrOk = analysis.ocrOk
         curIsShiny = analysis.isShiny
         curShinyAuto = analysis.isShiny
@@ -1657,73 +1784,84 @@ class OverlayService : Service() {
         curSizeTag = analysis.sizeTag
         curMiniMode = EvaluatorSettings.current().miniCardMode
         curMergedIntoExisting = false
-        curHistoryId = null
 
         val binding = ensureCard() ?: return
         binding.root.visibility = View.VISIBLE
         applyMiniModeUi()
 
         val eval = updateCardUi() ?: return
-        val showcase = showcaseBreakdown()
-        val id = nextHistoryId()
-        val now = System.currentTimeMillis()
-        val entry = HistoryRepository.buildEntry(
-            id = id,
-            timestamp = now,
-            meta = curMeta,
-            cp = curCp,
-            eval = eval,
-            isShiny = curIsShiny,
-            hasBackground = curHasBackground,
-            formLabel = curMeta?.formLabel,
-            showcaseScore = if (showcase?.complete == true) showcase.roundedTotal else null,
-            isPurified = curIsPurified,
-            isDynamax = curIsDynamax,
-            isGigantamax = curIsGigantamax,
-            isLucky = curIsLucky,
-            catchYear = curCatchYear,
-            isOldCatch = curIsOldCatch,
-            isCostume = curIsCostume,
-            isMegaEvolved = curIsMegaEvolved,
-            manuallyEdited = false
-        )
-        val (saved, merged) = HistoryRepository.addOrMerge(entry)
-        curHistoryId = saved.id
-        curHistoryCreatedAt = saved.timestamp
+        // 막대 값을 믿을 수 없으면 저장하지 않는다. 사용자가 확인하거나 고친 뒤에만 보관함에 들어간다.
+        if (!curIvVerified) {
+            updateSavedCompareUi()
+            return
+        }
+        val entry = buildCurrentEntry(nextHistoryId(), System.currentTimeMillis(), eval)
+        val (saved, merged) = if (forceNew) {
+            // 사용자가 직접 나눈 기록이므로 다음 스캔에서 자동 인식 값으로 덮어쓰지 않게 한다.
+            curManuallyEdited = true
+            HistoryRepository.add(entry.copy(manuallyEdited = true)) to false
+        } else {
+            HistoryRepository.addOrMerge(entry)
+        }
+        rememberSaved(saved)
         curMergedIntoExisting = merged
         // 이전에 사용자가 직접 수정 저장해 둔 개체라면 자동 인식 결과 대신 수정 상태를 복원한다.
         if (merged && saved.manuallyEdited) {
-            curManuallyEdited = true
-            curRestoredManualEdit = true
-            saved.speciesId?.let { sid ->
-                PokemonDatabase.all.firstOrNull { it.speciesId == sid }?.let { curMeta = it }
-            }
-            curIsShiny = saved.isShiny
-            curShinyAuto = false
-            curShinyFromColor = false
-            curHasBackground = saved.hasBackground
-            curBackgroundAuto = false
-            curIsPurified = saved.isPurified
-            curIsDynamax = saved.isDynamax
-            curIsGigantamax = saved.isGigantamax
-            curIsLucky = saved.isLucky
-            curLuckyAuto = false
-            curLuckyFromVisual = false
-            curCatchYear = saved.catchYear
-            curIsOldCatch = saved.isOldCatch
-            curIsCostume = saved.isCostume
-            curIsMegaEvolved = saved.isMegaEvolved
+            applySavedRecord(saved)
+        } else if (merged) {
+            curFormUncertain = saved.formUncertain
             updateCardUi()
         }
         updateSavedCompareUi()
-        if (merged && !curRestoredManualEdit) {
-            updateCardNoteOnly()
+    }
+
+    /** 보관함에 저장된 값으로 카드를 되돌린다. */
+    private fun applySavedRecord(saved: HistoryEntry) {
+        curManuallyEdited = saved.manuallyEdited
+        curRestoredManualEdit = true
+        curCp = saved.cp
+        curAtk = saved.atk
+        curDef = saved.def
+        curSta = saved.sta
+        curIvVerified = saved.ivVerified ?: (saved.ivTotal != 0)
+        curFormUncertain = saved.formUncertain
+        saved.speciesId?.let { sid ->
+            PokemonDatabase.all.firstOrNull { it.speciesId == sid }?.let { curMeta = it }
         }
+        curIsShiny = saved.isShiny
+        curShinyAuto = false
+        curShinyFromColor = false
+        curHasBackground = saved.hasBackground
+        curBackgroundAuto = false
+        curIsPurified = saved.isPurified
+        curIsDynamax = saved.isDynamax
+        curIsGigantamax = saved.isGigantamax
+        curIsLucky = saved.isLucky
+        curLuckyAuto = false
+        curLuckyFromVisual = false
+        curCatchYear = saved.catchYear
+        curIsOldCatch = saved.isOldCatch
+        curIsCostume = saved.isCostume
+        curIsMegaEvolved = saved.isMegaEvolved
+        updateCardUi()
+    }
+
+    /** 막대를 확실히 읽지 못했을 때 사용자가 같은 개체의 저장된 값을 골랐다. */
+    private fun loadSavedRecord(saved: HistoryEntry) {
+        if (saved !in HistoryRepository.all()) {
+            toast(getString(R.string.toast_card_outdated))
+            closeCard()
+            return
+        }
+        rememberSaved(saved)
+        curMergedIntoExisting = true
+        applySavedRecord(saved)
+        updateSavedCompareUi()
     }
 
     private fun updateSavedCompareUi() {
         val binding = cardBinding ?: return
-        val id = curHistoryId
+        val id = curSaved?.id
         if (id == null) {
             binding.tvSavedCompare.visibility = View.GONE
             return
@@ -1763,50 +1901,87 @@ class OverlayService : Service() {
         updateCurrentHistory(eval)
     }
 
+    private fun rememberSaved(saved: HistoryEntry) {
+        curSaved = saved
+        DiagnosticExporter.last = DiagnosticExporter.last?.copy(historyId = saved.id)
+    }
+
+    /** 사용자가 카드의 개체값을 확인하고 저장을 눌렀을 때. */
+    private fun confirmAndSave() {
+        curIvVerified = true
+        curManuallyEdited = true
+        val eval = updateCardUi() ?: return
+        if (curSaved == null) {
+            val entry = buildCurrentEntry(nextHistoryId(), System.currentTimeMillis(), eval)
+            val (saved, merged) = if (curForceNew) {
+                HistoryRepository.add(entry) to false
+            } else {
+                HistoryRepository.addOrMerge(entry)
+            }
+            rememberSaved(saved)
+            curMergedIntoExisting = merged
+            curFormUncertain = saved.formUncertain
+            updateCardUi()
+            updateSavedCompareUi()
+        } else if (!updateCurrentHistory(eval)) {
+            return
+        }
+        toast(getString(R.string.toast_iv_confirmed))
+    }
+
     /** 현재 열린 카드의 마지막 수정 상태를 보관함에 즉시 확정 저장한다. */
     private fun flushCurrentHistory() {
-        val id = curHistoryId ?: return
         val eval = curLastEval ?: return
-        val showcase = showcaseBreakdown()
-        val entry = HistoryRepository.buildEntry(
-            id = id,
-            timestamp = if (curHistoryCreatedAt > 0) curHistoryCreatedAt else System.currentTimeMillis(),
-            meta = curMeta,
-            cp = curCp,
-            eval = eval,
-            isShiny = curIsShiny,
-            hasBackground = curHasBackground,
-            formLabel = curMeta?.formLabel,
-            showcaseScore = if (showcase?.complete == true) showcase.roundedTotal else null,
-            isPurified = curIsPurified,
-            isDynamax = curIsDynamax,
-            isGigantamax = curIsGigantamax,
-            isLucky = curIsLucky,
-            catchYear = curCatchYear,
-            isOldCatch = curIsOldCatch,
-            isCostume = curIsCostume,
-            isMegaEvolved = curIsMegaEvolved,
-            manuallyEdited = curManuallyEdited
-        )
-        if (!HistoryRepository.update(entry)) {
-            HistoryRepository.add(entry)
+        val saved = curSaved
+        if (saved != null) {
+            val entry = buildCurrentEntry(saved.id, saved.timestamp, eval)
+            // 보관함에서 먼저 수정·삭제한 기록이면 그쪽이 최신이므로 카드 내용은 버린다.
+            if (HistoryRepository.updateIfUnchanged(saved, entry)) curSaved = entry
+        } else if (curScan != null && curManuallyEdited) {
+            // 고치기만 하고 확정하지 않은 값은 '확인 필요'로 남겨 수정 내용을 잃지 않게 한다.
+            // 확인된 기록과 값이 우연히 같아도 섞이지 않도록 합치지 않고 따로 넣는다.
+            rememberSaved(
+                HistoryRepository.add(buildCurrentEntry(nextHistoryId(), System.currentTimeMillis(), eval))
+            )
         }
     }
 
-    private fun updateCurrentHistory(eval: Evaluation?) {
-        val id = curHistoryId ?: return
-        if (eval == null) return
+    /** 저장된 카드면 기록을 갱신한다. 보관함에서 먼저 바뀐 기록이라 카드를 닫았으면 false. */
+    private fun updateCurrentHistory(eval: Evaluation?): Boolean {
+        val saved = curSaved ?: return true
+        if (eval == null) return true
+        val entry = buildCurrentEntry(saved.id, saved.timestamp, eval)
+        if (!HistoryRepository.updateIfUnchanged(saved, entry)) {
+            // 보관함에서 수정·삭제된 기록을 옛 카드가 되살리거나 덮어쓰지 않게 카드를 닫는다.
+            curSaved = null
+            curScan = null
+            closeCard()
+            toast(getString(R.string.toast_card_outdated))
+            return false
+        }
+        curSaved = entry
+        updateSavedCompareUi()
+        return true
+    }
+
+    private fun buildCurrentEntry(id: Long, timestamp: Long, eval: Evaluation): HistoryEntry {
         val showcase = showcaseBreakdown()
+        val scan = curScan
+        val previous = curSaved
+        // 키·몸무게를 다시 읽지 못했어도 종과 IV가 그대로면 저장된 쇼케이스 점수는 유효하다.
+        val savedShowcase = previous?.takeIf {
+            it.speciesId == curMeta?.speciesId && it.atk == curAtk && it.def == curDef && it.sta == curSta
+        }?.showcaseScore
         val entry = HistoryRepository.buildEntry(
             id = id,
-            timestamp = if (curHistoryCreatedAt > 0) curHistoryCreatedAt else System.currentTimeMillis(),
+            timestamp = timestamp,
             meta = curMeta,
             cp = curCp,
             eval = eval,
             isShiny = curIsShiny,
             hasBackground = curHasBackground,
             formLabel = curMeta?.formLabel,
-            showcaseScore = if (showcase?.complete == true) showcase.roundedTotal else null,
+            showcaseScore = if (showcase?.complete == true) showcase.roundedTotal else savedShowcase,
             isPurified = curIsPurified,
             isDynamax = curIsDynamax,
             isGigantamax = curIsGigantamax,
@@ -1816,11 +1991,25 @@ class OverlayService : Service() {
             isCostume = curIsCostume,
             isMegaEvolved = curIsMegaEvolved,
             manuallyEdited = curManuallyEdited
-        )
-        if (!HistoryRepository.update(entry)) {
-            HistoryRepository.add(entry)
+        ).copy(ivVerified = curIvVerified, formUncertain = curFormUncertain)
+        return when {
+            previous?.rawCp != null -> entry.copy(
+                rawSpeciesId = previous.rawSpeciesId,
+                rawCp = previous.rawCp,
+                rawAtk = previous.rawAtk,
+                rawDef = previous.rawDef,
+                rawSta = previous.rawSta
+            )
+            // 믿을 수 없는 막대 값은 지문에서 뺀다. IV가 빠진 지문은 자동 복원이 아니라 불러오기 제안에만 쓰인다.
+            scan != null -> entry.copy(
+                rawSpeciesId = scan.meta?.speciesId,
+                rawCp = scan.cp,
+                rawAtk = scan.atk.takeIf { scan.barsConfident },
+                rawDef = scan.def.takeIf { scan.barsConfident },
+                rawSta = scan.sta.takeIf { scan.barsConfident }
+            )
+            else -> entry
         }
-        updateSavedCompareUi()
     }
 
     private fun formatPct(value: Double): String = String.format(Locale.US, "%.1f%%", value)
@@ -1877,25 +2066,29 @@ class OverlayService : Service() {
         binding.tvCp.text = curCp?.let { "CP $it" } ?: getString(R.string.card_cp_unknown)
         binding.tvIv.text = "${eval.ivTotal}/45 · ${eval.ivPercentText}"
 
-        val vColor = verdictColorFor(eval)
-        binding.tvVerdict.text = eval.headline
+        // 미확정 값으로 계산한 '박사행' 같은 판정은 오해를 부르므로 보여 주지 않는다.
+        val vColor = if (curIvVerified) verdictColorFor(eval) else 0xFFFFB74D.toInt()
+        val headline = if (curIvVerified) eval.headline else getString(R.string.card_iv_unverified)
+        binding.tvVerdict.text = headline
         binding.tvVerdict.setTextColor(vColor)
-        binding.tvReason.text = eval.reason
+        binding.tvReason.text = if (curIvVerified) eval.reason else getString(R.string.card_iv_unverified_reason)
 
         // 미니 모드 업데이트
-        binding.tvMiniVerdict.text = eval.headline
+        binding.tvMiniVerdict.text = headline
         binding.tvMiniVerdict.setTextColor(vColor)
         val firstAlert = eval.alertLines.firstOrNull()?.lineSequence()?.firstOrNull()
         val miniMeta = buildString {
             append("${curAtk}/${curDef}/${curSta}")
             eval.great?.ivRank?.let { append(" · 슈#${it.rank}") }
             eval.ultra?.ivRank?.let { append(" · 하#${it.rank}") }
-            if (!firstAlert.isNullOrBlank()) append("\n").append(firstAlert)
+            if (isCpInconsistent()) append("\n").append(getString(R.string.card_cp_mismatch))
+            else if (!firstAlert.isNullOrBlank()) append("\n").append(firstAlert)
         }
         binding.tvMiniDetail.text = miniMeta
 
         refreshFlagChips()
         refreshFormChips()
+        refreshActionChips()
         binding.tvShowcase.text = buildShowcaseText()
 
         binding.tvAtk.text = curAtk.toString()
@@ -1996,8 +2189,13 @@ class OverlayService : Service() {
         if (!curOcrOk && curMeta == null && curCp == null) {
             notes.add(getString(R.string.card_ocr_failed))
         }
-        if (!curBarsDetected) {
+        if (!curIvVerified) {
             notes.add(getString(R.string.card_bars_low_confidence))
+        } else if (isCpInconsistent()) {
+            notes.add(getString(R.string.card_cp_mismatch))
+        }
+        if (curFormUncertain) {
+            notes.add(getString(R.string.card_form_uncertain))
         }
         if (curIsShiny && curShinyAuto && curShinyFromColor) {
             notes.add(getString(R.string.card_shiny_color))
@@ -2069,6 +2267,59 @@ class OverlayService : Service() {
         return chip
     }
 
+    /** 종·CP·IV(·최대 HP) 중 하나 이상이 잘못 읽혔는지. 값을 고치지는 않고 알려 주기만 한다. */
+    private fun isCpInconsistent(): Boolean = curIvVerified &&
+        CpReader.check(curMeta, curAtk, curDef, curSta, curCp, curMaxHp) == CpReader.Consistency.MISMATCH
+
+    /** 사용자의 결정이 필요할 때만 나타나는 버튼 줄(미니 모드에서도 보인다). */
+    private fun refreshActionChips() {
+        val binding = cardBinding ?: return
+        val row = binding.actionChips
+        row.removeAllViews()
+        if (!curIvVerified) {
+            row.addView(makeChip(getString(R.string.action_save_iv), true) { confirmAndSave() })
+            val scan = curScan
+            if (curSaved == null && scan != null && !curForceNew) {
+                HistoryRepository.findSavedMatch(scan.meta?.speciesId, scan.cp)?.let { saved ->
+                    val label = getString(
+                        R.string.action_load_saved, saved.cp?.toString() ?: "-", saved.atk, saved.def, saved.sta
+                    )
+                    row.addView(makeChip(label, false) { loadSavedRecord(saved) })
+                }
+            }
+        }
+        val meta = curMeta
+        if (curFormUncertain && meta != null) {
+            PokemonDatabase.shadowFormOf(meta)?.let { shadow ->
+                row.addView(makeChip(getString(R.string.action_form_shadow), false) { resolveForm(shadow, dynamax = false) })
+            }
+            row.addView(makeChip(getString(R.string.action_form_dynamax), false) {
+                resolveForm(PokemonDatabase.nonShadowFormOf(meta) ?: meta, dynamax = true)
+            })
+            row.addView(makeChip(getString(R.string.action_form_normal), false) { resolveForm(meta, dynamax = false) })
+        }
+        if (curRestoredManualEdit) {
+            row.addView(makeChip(getString(R.string.action_save_as_new), false) {
+                curScan?.let { showResult(it, forceNew = true) }
+            })
+        }
+        binding.actionRow.visibility = if (row.childCount > 0) View.VISIBLE else View.GONE
+    }
+
+    private fun resolveForm(meta: PokemonMeta, dynamax: Boolean) {
+        curFormUncertain = false
+        curMeta = meta
+        curIsDynamax = dynamax
+        curIsGigantamax = false
+        if (meta.shadow || dynamax) {
+            curIsMegaEvolved = false
+            if (meta.shadow) curIsPurified = false
+        }
+        curManuallyEdited = true
+        val eval = updateCardUi()
+        updateCurrentHistory(eval)
+    }
+
     private fun refreshFormChips() {
         val binding = cardBinding ?: return
         val container = binding.formChips
@@ -2093,6 +2344,7 @@ class OverlayService : Service() {
             val chip = makeChip(label, option.speciesId == meta.speciesId) {
                 if (option.speciesId != curMeta?.speciesId) {
                     curMeta = option
+                    curFormUncertain = false
                     if (option.shadow) {
                         curIsPurified = false
                         curIsDynamax = false
@@ -2164,6 +2416,7 @@ class OverlayService : Service() {
         captureTimeout = null
         closePicker()
         closeShowcaseInput()
+        closeCpInput()
         closeRegionSelector()
         releaseProjection(stopProjection = true)
         fabBinding?.let {

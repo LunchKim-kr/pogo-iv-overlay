@@ -26,8 +26,22 @@ object BarDetector {
         val sta: Int,
         val detected: Boolean,
         val barsFound: Int,
-        val method: String
+        val method: String,
+        /**
+         * 막대 위치를 찾은 것([detected])과 별개로 값을 믿어도 되는지.
+         * false면 값은 추정치일 뿐이므로 사용자가 확인하기 전에는 저장하지 않는다.
+         */
+        val confident: Boolean = false,
+        /** 막대 세 줄을 감싸는 영역(화면 대비 0~1). 분할화면 검증과 진단에 쓴다. */
+        val bounds: Bounds? = null,
+        /** 진단용: 막대마다 15칸의 평균색(0xRRGGBB). */
+        val cellColors: List<IntArray> = emptyList()
     )
+
+    data class Bounds(val left: Float, val top: Float, val right: Float, val bottom: Float)
+
+    /** 막대 한 줄의 판정 결과. */
+    data class CellFit(val iv: Int, val confident: Boolean)
 
     private data class RowSpan(val y: Int, val left: Int, val right: Int)
     private data class Band(
@@ -52,6 +66,10 @@ object BarDetector {
             return Result(0, 0, 0, false, 0, "none")
         }
         val white = detectWhiteCardBars(pixels, width, height)
+        if (white != null && white.confident) return white
+        // 블루라이트 필터·저조도로 카드 흰색이 어둡거나 노랗게 변하면 색을 되돌려 다시 본다.
+        val balanced = whiteBalanced(pixels, width, height)?.let { detectWhiteCardBars(it, width, height) }
+        if (balanced != null && (white == null || balanced.confident)) return balanced
         if (white != null) return white
         val dark = detectDarkCardBars(pixels, width, height)
         if (dark != null) return dark
@@ -121,6 +139,74 @@ object BarDetector {
     }
 
     private fun luminance(c: Int): Int = (red(c) * 299 + green(c) * 587 + blue(c) * 114) / 1000
+
+    // ---------------------------------------------------------- white balance
+
+    private const val CARD_WHITE = 247
+
+    /**
+     * 화면 아래쪽에서 가장 밝은 넓은 단색(평가 카드)을 찾아 그 색이 흰색이 되도록 보정한다.
+     * 카드 판정·막대 판정·분할선 판정이 모두 같은 기준을 쓰게 하려고 픽셀 자체를 바꾼다.
+     * 카드가 이미 충분히 희거나 기준으로 쓸 색이 없으면 null.
+     */
+    private fun whiteBalanced(pixels: IntArray, width: Int, height: Int): IntArray? {
+        val y0 = (height * 0.40f).toInt()
+        val y1 = (height * 0.95f).toInt().coerceAtMost(height)
+        val hist = IntArray(256)
+        var total = 0
+        fun eligible(c: Int): Boolean {
+            val mx = maxOf(red(c), green(c), blue(c))
+            val mn = minOf(red(c), green(c), blue(c))
+            return mx >= 175 && mn >= 110 && mx - mn <= 110 && red(c) >= blue(c) - 12
+        }
+        for (y in y0 until y1 step 2) {
+            for (x in 0 until width step 2) {
+                val c = pixels[y * width + x]
+                total++
+                if (eligible(c)) hist[luminance(c)]++
+            }
+        }
+        if (total == 0) return null
+        var peak = -1
+        for (l in 251 downTo 150) {
+            var sum = 0
+            for (d in -4..4) sum += hist[l + d]
+            if (sum >= total * 0.15f) {
+                peak = l
+                break
+            }
+        }
+        if (peak < 0) return null
+        // 밝은 쪽부터 찾으므로 첫 창은 봉우리의 윗자락일 수 있다. 가까운 최빈값으로 맞춘다.
+        peak = (maxOf(0, peak - 8)..minOf(255, peak + 4)).maxByOrNull { hist[it] } ?: peak
+
+        var sr = 0L
+        var sg = 0L
+        var sb = 0L
+        var n = 0L
+        for (y in y0 until y1 step 2) {
+            for (x in 0 until width step 2) {
+                val c = pixels[y * width + x]
+                if (!eligible(c) || kotlin.math.abs(luminance(c) - peak) > 4) continue
+                sr += red(c)
+                sg += green(c)
+                sb += blue(c)
+                n++
+            }
+        }
+        if (n == 0L) return null
+        val wr = (sr / n).toInt().coerceAtLeast(1)
+        val wg = (sg / n).toInt().coerceAtLeast(1)
+        val wb = (sb / n).toInt().coerceAtLeast(1)
+        if (minOf(wr, wg, wb) >= 245) return null
+        val lutR = IntArray(256) { (it * CARD_WHITE / wr).coerceAtMost(255) }
+        val lutG = IntArray(256) { (it * CARD_WHITE / wg).coerceAtMost(255) }
+        val lutB = IntArray(256) { (it * CARD_WHITE / wb).coerceAtMost(255) }
+        return IntArray(width * height) { i ->
+            val c = pixels[i]
+            (c and 0xFF000000.toInt()) or (lutR[red(c)] shl 16) or (lutG[green(c)] shl 8) or lutB[blue(c)]
+        }
+    }
 
     // ------------------------------------------------- primary: white card UI
 
@@ -275,7 +361,55 @@ object BarDetector {
         val atk = measureWhiteCardBand(pixels, width, height, atkBand, segments)
         val def = measureWhiteCardBand(pixels, width, height, defBand, segments)
         val sta = measureWhiteCardBand(pixels, width, height, staBand, segments)
-        return Result(atk, def, sta, true, 3, "whitecard")
+        val fits = listOf(atk, def, sta).map { it.first }
+        // 세 막대가 모두 빈 경우는 진짜 0%보다 막대가 차오르기 전 화면일 가능성이 훨씬 높다.
+        val allEmpty = fits.all { it.iv == 0 }
+        return Result(
+            atk = fits[0].iv,
+            def = fits[1].iv,
+            sta = fits[2].iv,
+            detected = true,
+            barsFound = 3,
+            method = "whitecard",
+            confident = fits.all { it.confident } && !allEmpty,
+            bounds = Bounds(
+                left = sharedLeft.toFloat() / width,
+                top = atkBand.minY.toFloat() / height,
+                right = sharedRight.toFloat() / width,
+                bottom = staBand.maxY.toFloat() / height
+            ),
+            cellColors = listOf(atk.second, def.second, sta.second)
+        )
+    }
+
+    /**
+     * 15칸의 채움 여부에 "앞에서 k칸 채움, 나머지 비움" 모양을 맞춰 IV를 정한다.
+     * 가장 먼 채워진 칸을 그대로 쓰면 잡음 한 칸에도 값이 튀므로 어긋난 칸 수가 최소인 k를 고른다.
+     * 어긋난 칸이 2개 이상이거나, 최소인 k가 여럿이거나, 분홍색(15 전용)과 k가 모순되면 미확정이다.
+     */
+    internal fun fitCells(filled: BooleanArray, pink: BooleanArray): CellFit {
+        val n = filled.size
+        var bestK = 0
+        var bestCost = Int.MAX_VALUE
+        var ties = 0
+        for (k in 0..n) {
+            var cost = 0
+            for (i in 0 until n) if (filled[i] != (i < k)) cost++
+            when {
+                cost < bestCost -> {
+                    bestCost = cost
+                    bestK = k
+                    ties = 1
+                }
+                cost == bestCost -> ties++
+            }
+        }
+        val pinkCells = pink.count { it }
+        // 분홍색은 15에서만 쓰인다. 끝 칸이 둥근 모서리에 걸려 비어 보여도 15로 본다.
+        if (pinkCells >= 12 && bestK >= n - 2) return CellFit(15, confident = bestCost <= 1)
+        if (pinkCells >= 10) return CellFit(15, confident = false)
+        if (bestK >= n) return CellFit(15, confident = false)
+        return CellFit(bestK, confident = bestCost <= 1 && ties == 1 && pinkCells <= 2)
     }
 
     private fun measureWhiteCardBand(
@@ -284,10 +418,11 @@ object BarDetector {
         height: Int,
         band: Band,
         segments: Array<Pair<Float, Float>>
-    ): Int {
+    ): Pair<CellFit, IntArray> {
         val cy = Math.round(band.centerY).coerceIn(1, height - 2)
-        var iv = 0
-        var pinkVotes = 0
+        val filled = BooleanArray(15)
+        val pink = BooleanArray(15)
+        val colors = IntArray(15)
 
         for (sIdx in 0 until 3) {
             val segL = segments[sIdx].first
@@ -314,18 +449,16 @@ object BarDetector {
                 val avgR = sumR.toFloat() / samples
                 val avgG = sumG.toFloat() / samples
                 val avgB = sumB.toFloat() / samples
+                val cell = sIdx * 5 + k
+                colors[cell] = (avgR.toInt() shl 16) or (avgG.toInt() shl 8) or avgB.toInt()
                 val chroma = avgR - minOf(avgG, avgB)
-                if (chroma >= 32f) {
-                    iv = sIdx * 5 + k + 1
-                    val isPink = avgR >= 190f && avgB >= 100f &&
-                        (avgR - avgG) >= 45f && kotlin.math.abs(avgG - avgB) <= 40f
-                    if (isPink) pinkVotes++
-                }
+                filled[cell] = chroma >= 32f
+                // 주황은 G가 B보다 100 이상 크고 분홍은 거의 같다. 밝기(B 절대값)보다 이 차이가 안정적이다.
+                pink[cell] = filled[cell] && avgR >= 170f &&
+                    (avgR - avgG) >= 45f && kotlin.math.abs(avgG - avgB) <= 45f
             }
         }
-        // A stat of 15 fills the whole bar in coral-pink/red.
-        if (pinkVotes >= 10) return 15
-        return iv.coerceIn(0, 14)
+        return fitCells(filled, pink) to colors
     }
 
     // ----------------------------------------- fallback: dark card / old UI
@@ -486,6 +619,7 @@ object BarDetector {
         }
 
         val maxFill = bands.maxOf { it.right - it.left + 1 }
+        val trackFound = fullWidth > maxFill && fullWidth <= width * 0.85f
         if (fullWidth < maxFill || fullWidth > width * 0.85f) {
             // No usable track found - assume a typical bar width.
             fullWidth = maxOf(maxFill, Math.round(width * 0.34f))
@@ -499,7 +633,22 @@ object BarDetector {
             return Math.round(ratio * 15f).coerceIn(0, 15)
         }
 
-        return Result(measure(bands[0]), measure(bands[1]), measure(bands[2]), true, 3, "darkcard")
+        return Result(
+            atk = measure(bands[0]),
+            def = measure(bands[1]),
+            sta = measure(bands[2]),
+            detected = true,
+            barsFound = 3,
+            method = "darkcard",
+            // 막대 전체 길이를 실제로 재지 못하고 추정했다면 값을 믿을 수 없다.
+            confident = trackFound || bands.all { it.pink },
+            bounds = Bounds(
+                left = bands.minOf { it.left }.toFloat() / width,
+                top = bands[0].minY.toFloat() / height,
+                right = ((bands.minOf { it.left } + fullWidth).toFloat() / width).coerceAtMost(1f),
+                bottom = bands[2].maxY.toFloat() / height
+            )
+        )
     }
 
     private fun isTrackLike(c: Int, bgLum: Int): Boolean {

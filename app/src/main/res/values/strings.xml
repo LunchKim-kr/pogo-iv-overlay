@@ -58,7 +58,22 @@
     <string name="btn_overlay_off_short">종료</string>
     <string name="btn_close_x">✕</string>
     <string name="card_capture_failed">화면을 캡처하지 못했어요. 다시 시도해 주세요.</string>
-    <string name="card_bars_low_confidence">⚠️ 막대 인식 불확실 · − / + 로 보정해 주세요</string>
+    <string name="card_bars_low_confidence">⚠️ 막대 인식 불확실 · − / + 로 맞춘 뒤 [이 값으로 저장]을 눌러 주세요</string>
+    <string name="card_iv_unverified">⚠️ 개체값 확인 필요</string>
+    <string name="card_iv_unverified_reason">막대를 확실히 읽지 못해 아직 저장하지 않았어요.</string>
+    <string name="card_cp_mismatch">⚠️ 이름·CP·개체값이 서로 맞지 않아요 · CP를 누르면 고칠 수 있어요</string>
+    <string name="card_form_uncertain">⚠️ 그림자인지 확실하지 않아요 · 위 버튼에서 골라 주세요</string>
+    <string name="action_save_iv">💾 이 값으로 저장</string>
+    <string name="action_load_saved">📂 저장된 값 쓰기 · CP %1$s · %2$d/%3$d/%4$d</string>
+    <string name="action_form_shadow">👤 그림자</string>
+    <string name="action_form_dynamax">⚡ 다이맥스</string>
+    <string name="action_form_normal">일반</string>
+    <string name="action_save_as_new">➕ 다른 개체예요 (새로 저장)</string>
+    <string name="toast_iv_confirmed">확인한 값으로 저장했어요</string>
+    <string name="toast_cp_changed">CP를 %1$d(으)로 고쳤어요</string>
+    <string name="toast_card_outdated">보관함에서 바뀐 기록이라 카드를 닫았어요</string>
+    <string name="cp_input_title">CP 직접 입력</string>
+    <string name="cp_input_invalid">10~9999 사이로 입력해 주세요</string>
     <string name="card_ocr_failed">⚠️ 글자 인식 실패 · 이름을 직접 선택해 주세요</string>
     <string name="card_shiny_color">✨ 색상으로 이로치 추정 · 다르면 칩으로 변경</string>
     <string name="card_merged_duplicate">동일 개체 기록을 갱신했어요</string>
@@ -100,6 +115,28 @@
     <string name="dialog_delete_transfer_title">박사행 추천 정리</string>
     <string name="dialog_delete_transfer_message">%1$s의 박사행 추천 %2$d마리를 기록에서 삭제할까요?\n(실제 게임에서는 ‘박사행 복사’ 후 직접 정리하세요.)</string>
     <string name="dialog_cancel">취소</string>
+    <string name="dialog_transfer_query_title">복사할 종을 골라 주세요</string>
+    <string name="toast_transfer_query_changed">그사이 기록이 바뀌었어요. 다시 눌러 주세요.</string>
+    <string name="toast_transfer_query_skipped">%1$d마리는 보관 개체와 구분되지 않아 뺐어요</string>
+    <string name="history_edit">✏️</string>
+    <string name="history_edit_desc">기록 수정</string>
+    <string name="edit_title">기록 수정</string>
+    <string name="edit_name">포켓몬 이름 (그림자·메가는 이름으로 선택)</string>
+    <string name="edit_cp">CP</string>
+    <string name="edit_save">저장</string>
+    <string name="edit_confirmed">⚠️ 개체값과 그림자·맥스 여부를 확인했어요</string>
+    <string name="edit_invalid_name">목록에 있는 이름을 골라 주세요</string>
+    <string name="edit_invalid_iv">0~15</string>
+    <string name="edit_flag_shiny">✨ 이로치</string>
+    <string name="edit_flag_lucky">🌟 반짝반짝</string>
+    <string name="edit_flag_background">🖼️ 배경</string>
+    <string name="edit_flag_costume">🎀 의상</string>
+    <string name="edit_flag_dynamax">⚡ 다이맥스</string>
+    <string name="edit_flag_gigantamax">🔥 거다이맥스</string>
+    <string name="edit_flag_purified">💫 정화</string>
+    <string name="edit_flag_mega">🧬 메가진화 보유</string>
+    <string name="toast_edit_saved">기록을 수정했어요</string>
+    <string name="toast_edit_conflict">그사이 기록이 바뀌어 저장하지 못했어요. 다시 열어 주세요.</string>
     <string name="dialog_delete">삭제</string>
 
     <!-- 설정 탭: 기준선 -->
@@ -130,6 +167,12 @@
     <string name="region_apply">✓ 적용</string>
     <string name="toast_region_saved">스캔 영역을 저장했어요</string>
     <string name="toast_region_auto">자동 분할 감지 모드로 바꿨어요</string>
+    <string name="btn_export_diagnostic">🧪 마지막 스캔 진단 파일 공유</string>
+    <string name="diagnostic_title">진단 파일 공유</string>
+    <string name="diagnostic_message">마지막 스캔 화면을 알아볼 수 없게 뭉개고 CP와 막대만 남긴 아래 그림과 측정값을 공유해요. 포켓몬 이름과 저장한 값이 함께 들어갑니다. 별명이나 장소가 보이면 공유하지 마세요.</string>
+    <string name="diagnostic_share">공유</string>
+    <string name="toast_diagnostic_none">먼저 오버레이로 포켓몬을 한 번 스캔해 주세요</string>
+    <string name="toast_diagnostic_failed">진단 파일을 만들지 못했어요</string>
 
     <!-- 설정 탭: 데이터 & 업데이트 -->
     <string name="title_data_update">데이터 · 앱 업데이트</string>
@@ -168,7 +211,7 @@
     <string name="toast_install_permission_needed">‘알 수 없는 앱 설치’ 권한을 허용해 주세요</string>
     <string name="toast_install_settings_failed">설치 권한 화면을 열지 못했어요</string>
     <string name="toast_install_open_failed">설치 화면을 열지 못했어요: %1$s</string>
-    <string name="settings_notice">※ 기기 안에서만 화면을 분석하며 이미지는 저장/전송되지 않습니다. 비공식 도우미 앱입니다.</string>
+    <string name="settings_notice">※ 기기 안에서만 화면을 분석하며 이미지를 자동으로 저장하거나 전송하지 않습니다. 진단 파일은 직접 공유할 때만 만들어집니다. 비공식 도우미 앱입니다.</string>
 
     <!-- 특수 칩 -->
     <string name="chip_shiny_off">✨ 이로치</string>

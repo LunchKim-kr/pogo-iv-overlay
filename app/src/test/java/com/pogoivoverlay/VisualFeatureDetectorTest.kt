@@ -127,11 +127,67 @@ class VisualFeatureDetectorTest {
     }
 
     @Test
-    fun purpleSkyWithoutAnyButtonIsStillShadow() {
+    fun purpleSkyWithoutAnyButtonIsUncertainInsteadOfShadow() {
+        // 보라 하늘만으로는 밤하늘·맥스 배경과 구분할 수 없으므로 사용자에게 묻는다.
         val result = VisualFeatureDetector.detectShadow(shadowScene(buttonColor = null), 240, 480)
-        assertTrue(result.detected)
-        assertTrue(result.confidence >= 0.7)
+        assertFalse(result.detected)
+        assertTrue(result.uncertain)
+        val resolved = resolve(result)
+        assertFalse(resolved.isShadow)
+        assertTrue(resolved.uncertain)
+        // '정화된' 문구가 있으면 그림자일 수 없으므로 묻지 않는다.
+        assertFalse(resolve(result, purified = true).uncertain)
     }
+
+    @Test
+    fun brightVioletFlamesBesideSpriteConfirmShadowWithoutButton() {
+        val px = shadowScene(buttonColor = null)
+        fillRect(px, 240, 480, 0.12, 0.34, 0.19, 0.35, argb(110, 50, 175))
+        fillRect(px, 240, 480, 0.66, 0.88, 0.19, 0.35, argb(110, 50, 175))
+        val result = VisualFeatureDetector.detectShadow(px, 240, 480)
+        assertTrue(result.detected)
+        assertFalse(result.uncertain)
+    }
+
+    @Test
+    fun salmonColorWithoutPurpleSkyIsNotShadow() {
+        val px = image(240, 480) { _, y ->
+            if (y < 144) argb(120, 170, 230) else argb(248, 243, 214)
+        }
+        fillRect(px, 240, 480, 0.18, 0.40, 0.58, 0.67, argb(240, 150, 130))
+        val result = VisualFeatureDetector.detectShadow(px, 240, 480)
+        assertTrue(result.salmonButtonFraction > 0.5)
+        val resolved = resolve(result)
+        assertFalse(resolved.isShadow)
+        assertFalse(resolved.uncertain)
+    }
+
+    @Test
+    fun conflictingShadowAndMaxOcrNeedsScreenEvidence() {
+        val plain = image(240, 480) { _, _ -> argb(248, 243, 214) }
+        val noEvidence = VisualFeatureDetector.detectShadow(plain, 240, 480, ocrShadow = true)
+        val undecided = resolve(noEvidence, shadowOcr = true, dynamaxOcr = true)
+        assertFalse(undecided.isShadow)
+        assertFalse(undecided.isDynamax)
+        assertTrue(undecided.uncertain)
+        // 보라 하늘과 정화 버튼이 함께 보이면 그림자 쪽을 따른다.
+        val shadow = VisualFeatureDetector.detectShadow(shadowScene(), 240, 480, ocrShadow = true)
+        assertTrue(resolve(shadow, shadowOcr = true, dynamaxOcr = true).isShadow)
+    }
+
+    private fun resolve(
+        shadow: VisualFeatureDetector.ShadowResult,
+        shadowOcr: Boolean = false,
+        purified: Boolean = false,
+        dynamaxOcr: Boolean = false
+    ) = VisualFeatureDetector.resolveShadowAndMax(
+        shadowVisual = shadow,
+        maxVisual = VisualFeatureDetector.MaxFormResult(false, false, false, 0.0),
+        shadowFromOcr = shadowOcr,
+        purifiedFromOcr = purified,
+        dynamaxFromOcr = dynamaxOcr,
+        gigantamaxFromOcr = false
+    )
 
     @Test
     fun purifiedAndOrdinaryScreensAreNotShadow() {

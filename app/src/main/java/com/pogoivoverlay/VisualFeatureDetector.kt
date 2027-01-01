@@ -39,7 +39,11 @@ object VisualFeatureDetector {
         /** 동작 버튼 자리에서 연두색 '강화' 버튼 픽셀 비율. */
         val greenButtonFraction: Double,
         /** OCR 문구('정화'/'그림자'/'Shadow')로 판정했는지. */
-        val fromOcr: Boolean = false
+        val fromOcr: Boolean = false,
+        /** 보라 하늘만 보이고 버튼·불꽃 근거가 없어 그림자인지 정할 수 없는 화면인지. */
+        val uncertain: Boolean = false,
+        /** 포켓몬 양옆에서 하늘보다 밝은 보라 불꽃 픽셀 비율. */
+        val flameFraction: Double = 0.0
     ) {
         val label: String
             get() = if (detected) "👤 그림자 추정 (보라 하늘·정화 버튼)" else "그림자 신호 없음"
@@ -61,7 +65,8 @@ object VisualFeatureDetector {
 
     /**
      * 그림자 여부 판정. [ocrShadow]가 true(OCR에 '정화'/'그림자'/'Shadow')면 픽셀과 무관하게
-     * 그림자로 본다. 아니면 보라 하늘 + (분홍 정화 버튼 / 초록 강화 버튼 없음)일 때만 그림자다.
+     * 그림자로 본다. 아니면 보라 하늘에 더해 분홍 정화 버튼이나 밝은 보라 불꽃이 있어야 그림자다.
+     * 보라 하늘만 있으면 밤하늘·맥스 배경과 구분되지 않으므로 [ShadowResult.uncertain]으로 돌려준다.
      */
     fun detectShadow(
         pixels: IntArray,
@@ -125,8 +130,9 @@ object VisualFeatureDetector {
         val purpleSky = purpleFraction >= 0.40
         val salmonButton = salmonFraction >= 0.08
         val greenButton = greenFraction >= 0.08
-        // 버튼 영역이 평가 카드에 가려졌을 때는 중상단 포켓몬 양옆의 보라 오라를 보조로 확인한다.
-        var sideAuraFraction = 0.0
+        // 버튼 영역이 평가 카드에 가려졌을 때는 중상단 포켓몬 양옆의 보라 불꽃을 보조로 확인한다.
+        // 하늘과 같은 색은 하늘이 이어진 것일 뿐이므로 하늘보다 밝은 보라만 근거로 센다.
+        var flameFraction = 0.0
         if (purpleSky && !salmonButton && !greenButton) {
             var auraHits = 0
             var auraSamples = 0
@@ -144,7 +150,7 @@ object VisualFeatureDetector {
                         val g = (p shr 8) and 0xFF
                         val b = p and 0xFF
                         auraSamples++
-                        if (isPurpleShadowSky(r, g, b) || (b > r + 10 && b > g + 35 && r in 50..160 && g < 85 && b >= 110)) {
+                        if (!isPurpleShadowSky(r, g, b) && b > r + 10 && b > g + 35 && r in 50..160 && g < 85 && b >= 110) {
                             auraHits++
                         }
                     }
@@ -152,16 +158,15 @@ object VisualFeatureDetector {
             }
             scanAura(0.15, 0.32)
             scanAura(0.68, 0.85)
-            sideAuraFraction = if (auraSamples > 0) auraHits.toDouble() / auraSamples else 0.0
+            flameFraction = if (auraSamples > 0) auraHits.toDouble() / auraSamples else 0.0
         }
         // 초록 '강화' 버튼이 뚜렷하면 보라 하늘이 있어도 그림자가 아니다.
-        val visualShadow = purpleSky && (salmonButton || !greenButton || sideAuraFraction >= 0.30)
+        val visualShadow = purpleSky && (salmonButton || (!greenButton && flameFraction >= 0.30))
         val detected = ocrShadow || visualShadow
         val confidence = when {
             ocrShadow -> 1.0
             visualShadow && salmonButton -> 0.95
-            visualShadow && sideAuraFraction >= 0.30 -> 0.85
-            visualShadow -> 0.75
+            visualShadow -> 0.85
             else -> 0.0
         }
         return ShadowResult(
@@ -170,7 +175,9 @@ object VisualFeatureDetector {
             purpleSkyFraction = purpleFraction,
             salmonButtonFraction = salmonFraction,
             greenButtonFraction = greenFraction,
-            fromOcr = ocrShadow
+            fromOcr = ocrShadow,
+            uncertain = purpleSky && !detected && !greenButton,
+            flameFraction = flameFraction
         )
     }
 
@@ -652,7 +659,9 @@ object VisualFeatureDetector {
         val isShadow: Boolean,
         val isDynamax: Boolean,
         val isGigantamax: Boolean,
-        val maxFromVisual: Boolean
+        val maxFromVisual: Boolean,
+        /** 근거가 부족하거나 서로 모순되어 사용자가 직접 골라야 하는지. */
+        val uncertain: Boolean = false
     )
 
     /**
@@ -676,6 +685,17 @@ object VisualFeatureDetector {
                 maxFromVisual = false
             )
         }
+        if (shadowFromOcr && (gigantamaxFromOcr || dynamaxFromOcr)) {
+            // 두 문구가 함께 읽혔다면 한쪽은 오독이다. 화면 근거가 뚜렷한 쪽만 따르고 아니면 미확정.
+            return when {
+                shadowVisual.purpleSkyFraction >= 0.40 && shadowVisual.salmonButtonFraction >= 0.08 ->
+                    ShadowMaxResolution(isShadow = true, isDynamax = false, isGigantamax = false, maxFromVisual = false)
+                shadowVisual.greenButtonFraction >= 0.08 && shadowVisual.purpleSkyFraction < 0.40 ->
+                    ShadowMaxResolution(isShadow = false, isDynamax = true, isGigantamax = gigantamaxFromOcr, maxFromVisual = false)
+                else ->
+                    ShadowMaxResolution(isShadow = false, isDynamax = false, isGigantamax = false, maxFromVisual = false, uncertain = true)
+            }
+        }
         if (shadowFromOcr && !purifiedFromOcr) {
             return ShadowMaxResolution(
                 isShadow = true,
@@ -684,18 +704,13 @@ object VisualFeatureDetector {
                 maxFromVisual = false
             )
         }
-        if (shadowFromOcr && (gigantamaxFromOcr || dynamaxFromOcr)) {
-            // 극히 드문 동시 OCR 오탐 시 살구 정화 버튼 유무로 판별, 없으면 맥스 우선
-            return if (shadowVisual.salmonButtonFraction >= 0.08) {
-                ShadowMaxResolution(isShadow = true, isDynamax = false, isGigantamax = false, maxFromVisual = false)
-            } else {
-                ShadowMaxResolution(isShadow = false, isDynamax = true, isGigantamax = gigantamaxFromOcr, maxFromVisual = false)
-            }
-        }
 
-        // 2) 버튼 색상 신호 (살구 정화 버튼 = 확실한 그림자, 초록 강화 버튼 = 그림자 아님)
+        // 2) 버튼 색상 신호 (보라 하늘 + 살구 정화 버튼 = 그림자, 초록 강화 버튼 = 그림자 아님)
+        //    살구색만으로는 분홍 포켓몬·배경과 구분되지 않으므로 반드시 보라 하늘과 함께 본다.
         val shadowBlockedByPurified = purifiedFromOcr && !shadowFromOcr
-        if (!shadowBlockedByPurified && shadowVisual.salmonButtonFraction >= 0.08) {
+        if (!shadowBlockedByPurified &&
+            shadowVisual.purpleSkyFraction >= 0.40 && shadowVisual.salmonButtonFraction >= 0.08
+        ) {
             return ShadowMaxResolution(isShadow = true, isDynamax = false, isGigantamax = false, maxFromVisual = false)
         }
         if (shadowVisual.greenButtonFraction >= 0.08) {
@@ -717,7 +732,7 @@ object VisualFeatureDetector {
                 shadowVisual.purpleSkyFraction >= 0.45 ->
                     ShadowMaxResolution(isShadow = true, isDynamax = false, isGigantamax = false, maxFromVisual = false)
                 else ->
-                    ShadowMaxResolution(isShadow = false, isDynamax = false, isGigantamax = false, maxFromVisual = false)
+                    ShadowMaxResolution(isShadow = false, isDynamax = false, isGigantamax = false, maxFromVisual = false, uncertain = true)
             }
         }
         if (shadowCandidate) {
@@ -731,7 +746,13 @@ object VisualFeatureDetector {
                 maxFromVisual = maxVisual.fromVisual
             )
         }
-        return ShadowMaxResolution(isShadow = false, isDynamax = false, isGigantamax = false, maxFromVisual = false)
+        return ShadowMaxResolution(
+            isShadow = false,
+            isDynamax = false,
+            isGigantamax = false,
+            maxFromVisual = false,
+            uncertain = shadowVisual.uncertain && !shadowBlockedByPurified
+        )
     }
 
     // ------------------------------------------------------------ costume (의상)

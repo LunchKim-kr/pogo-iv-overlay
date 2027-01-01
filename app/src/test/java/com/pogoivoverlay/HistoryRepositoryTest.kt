@@ -174,6 +174,143 @@ class HistoryRepositoryTest {
         }
     }
 
+    private fun scan(id: Long, cp: Int, atk: Int, species: String = "dragonite") =
+        sampleEntry(id, "망나뇽", 90.0).copy(
+            speciesId = species, cp = cp, atk = atk, familyKey = "FAMILY_DRATINI", ivVerified = true,
+            rawSpeciesId = species, rawCp = cp, rawAtk = atk, rawDef = 14, rawSta = 13
+        )
+
+    @Test
+    fun correctedCpAndIvSurviveRescanWithTheSameMisread() {
+        HistoryRepository.replaceAllForTest(emptyList())
+        HistoryRepository.addOrMerge(scan(1L, 346, 14))
+        val stored = HistoryRepository.all().first()
+        assertTrue(HistoryRepository.updateIfUnchanged(stored, stored.copy(cp = 3456, atk = 15, manuallyEdited = true)))
+
+        // 같은 오독(CP 346, 공격 14)이 다시 나와도 고친 값이 남고 기록이 늘지 않는다.
+        val (again, merged) = HistoryRepository.addOrMerge(scan(2L, 346, 14))
+        assertTrue(merged)
+        assertEquals(1L, again.id)
+        assertEquals(3456, again.cp)
+        assertEquals(15, again.atk)
+        assertEquals(1, HistoryRepository.all().size)
+
+        // 이번에는 제대로 읽혀도 같은 기록으로 이어진다.
+        assertEquals(1L, HistoryRepository.addOrMerge(scan(3L, 3456, 15)).first.id)
+        // 공격이 다른 개체는 합치지 않는다.
+        assertTrue(!HistoryRepository.addOrMerge(scan(4L, 346, 12)).second)
+        assertEquals(2, HistoryRepository.all().size)
+    }
+
+    @Test
+    fun ambiguousCorrectedRecordsAreNotMergedAutomatically() {
+        val a = scan(1L, 346, 14).copy(cp = 3456, manuallyEdited = true)
+        val b = scan(2L, 346, 14).copy(cp = 3460, manuallyEdited = true)
+        HistoryRepository.replaceAllForTest(listOf(a, b))
+        assertTrue(!HistoryRepository.addOrMerge(scan(3L, 346, 14)).second)
+        // 새로 생긴 기록이 다음 스캔을 받으므로 기록이 계속 늘지는 않는다.
+        assertEquals(3L, HistoryRepository.addOrMerge(scan(4L, 346, 14)).first.id)
+        assertEquals(3, HistoryRepository.all().size)
+    }
+
+    @Test
+    fun recordSplitByUserKeepsReceivingItsExactScanWithoutGrowth() {
+        // A: 346을 3456으로 고친 기록, B: 같은 오독을 사용자가 '다른 개체'로 따로 저장한 기록.
+        val a = scan(1L, 346, 14).copy(cp = 3456, manuallyEdited = true)
+        val b = scan(2L, 346, 14).copy(manuallyEdited = true)
+        HistoryRepository.replaceAllForTest(listOf(a, b))
+        repeat(3) { assertEquals(2L, HistoryRepository.addOrMerge(scan(10L + it, 346, 14)).first.id) }
+        assertEquals(2, HistoryRepository.all().size)
+        assertEquals(a, HistoryRepository.all().first { it.id == 1L })
+        assertEquals(b, HistoryRepository.all().first { it.id == 2L })
+    }
+
+    @Test
+    fun mergingKeepsFingerprintAndOnlyProvenFormClearsUncertainty() {
+        val corrected = scan(1L, 346, 14).copy(cp = 3456, manuallyEdited = true)
+        HistoryRepository.replaceAllForTest(listOf(corrected))
+        val confirmed = scan(2L, 3456, 14).copy(manuallyEdited = true, formUncertain = true)
+        val merged = HistoryRepository.addOrMerge(confirmed).first
+        assertEquals(1L, merged.id)
+        assertEquals(346, merged.rawCp)
+        assertTrue(!merged.formUncertain)
+
+        // v3.3.0 기록은 폼을 확인한 적이 없으므로 불확실함을 지우는 근거가 아니다.
+        val legacy = scan(3L, 900, 10).copy(ivVerified = null, rawSpeciesId = null, rawCp = null)
+        HistoryRepository.replaceAllForTest(listOf(legacy))
+        val rescanned = HistoryRepository.addOrMerge(scan(4L, 900, 10).copy(formUncertain = true)).first
+        assertEquals(3L, rescanned.id)
+        assertTrue(rescanned.formUncertain)
+        // 이로치만 고친 옛 기록도 폼을 확인한 것은 아니다. 그림자로 저장된 기록은 확인된 것으로 본다.
+        for ((species, uncertain) in listOf("dragonite" to true, "dragonite_shadow" to false)) {
+            val tagged = legacy.copy(speciesId = species, isShiny = true, manuallyEdited = true)
+            HistoryRepository.replaceAllForTest(listOf(tagged))
+            val again = HistoryRepository.addOrMerge(scan(5L, 900, 10).copy(formUncertain = true)).first
+            assertEquals(3L, again.id)
+            assertEquals(species, uncertain, again.formUncertain)
+        }
+    }
+
+    @Test
+    fun confidentRescanConfirmsMatchingDraftButNotDifferentIv() {
+        val draft = scan(1L, 3456, 14).copy(ivVerified = false, manuallyEdited = true)
+        HistoryRepository.replaceAllForTest(listOf(draft))
+        assertTrue(!HistoryRepository.addOrMerge(scan(2L, 3456, 14)).first.needsCheck)
+        HistoryRepository.replaceAllForTest(listOf(draft.copy(atk = 15)))
+        assertTrue(HistoryRepository.addOrMerge(scan(3L, 3456, 14)).first.needsCheck)
+    }
+
+    @Test
+    fun savedMatchForUnreadableBarsMustBeUniqueAndVerified() {
+        val a = scan(1L, 346, 14).copy(cp = 3456, manuallyEdited = true)
+        HistoryRepository.replaceAllForTest(listOf(a))
+        assertEquals(a, HistoryRepository.findSavedMatch("dragonite", 346))
+        assertEquals(a, HistoryRepository.findSavedMatch("dragonite", 3456))
+        assertEquals(null, HistoryRepository.findSavedMatch("dragonair", 3456))
+        assertEquals(null, HistoryRepository.findSavedMatch(null, 3456))
+        HistoryRepository.replaceAllForTest(listOf(a, scan(2L, 3456, 3)))
+        assertEquals(null, HistoryRepository.findSavedMatch("dragonite", 3456))
+        HistoryRepository.replaceAllForTest(listOf(a.copy(ivVerified = false)))
+        assertEquals(null, HistoryRepository.findSavedMatch("dragonite", 3456))
+    }
+
+    @Test
+    fun editingCpAloneDoesNotConfirmIvOrForm() {
+        val original = scan(1L, 346, 14).copy(ivVerified = false, formUncertain = true)
+        val cpOnly = HistoryRepository.withReviewState(original, original.copy(cp = 3456), confirmed = false)
+        assertEquals(false, cpOnly.ivVerified)
+        assertTrue(cpOnly.formUncertain)
+        assertTrue(!HistoryRepository.withReviewState(original, original, confirmed = true).needsCheck)
+        val settled = original.copy(atk = 15, isDynamax = true)
+        assertTrue(!HistoryRepository.withReviewState(original, settled, confirmed = false).needsCheck)
+    }
+
+    @Test
+    fun staleCardCannotReviveOrOverwriteRecord() {
+        val original = scan(1L, 3456, 15)
+        HistoryRepository.replaceAllForTest(listOf(original))
+        val editedElsewhere = original.copy(cp = 3500)
+        assertTrue(HistoryRepository.updateIfUnchanged(original, editedElsewhere))
+        assertTrue(!HistoryRepository.updateIfUnchanged(original, original.copy(isShiny = true)))
+        assertEquals(editedElsewhere, HistoryRepository.all().single())
+        HistoryRepository.delete(1L)
+        assertTrue(!HistoryRepository.updateIfUnchanged(editedElsewhere, editedElsewhere))
+        assertEquals(0, HistoryRepository.all().size)
+    }
+
+    @Test
+    fun needsCheckSurvivesJsonAndFlagsLegacyZeroRecords() {
+        val fields = scan(1L, 346, 14).copy(ivVerified = false, formUncertain = true)
+        assertEquals(fields, HistoryRepository.parseJson(HistoryRepository.toJson(listOf(fields))).single())
+
+        // v3.3.0 기록에는 새 항목이 없다. 0/0/0만 확인 대상이 된다.
+        val legacy = """[{"id":1,"atk":0,"def":0,"sta":0,"manuallyEdited":true},{"id":2,"atk":1,"def":2,"sta":3}]"""
+        val (zero, normal) = HistoryRepository.parseJson(legacy)
+        assertTrue(zero.needsCheck)
+        assertTrue(!normal.needsCheck)
+        assertTrue(!zero.copy(ivVerified = true).needsCheck)
+    }
+
     @Test
     fun costumeMegaAndManualEditArePersistedAndPreservedOnRescan() {
         val tmp = File.createTempFile("history_manual_edit_test", ".json")

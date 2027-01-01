@@ -18,7 +18,9 @@ object PokemonComparator {
         SHOWCASE_BEST(7, "🏆 쇼케이스 1등", true),
         TRADE_CANDIDATE(8, "🤝 교환 추천", true),
         BACKUP_KEEP(9, "🌟 예비 보관", true),
-        TRANSFER(10, "🗑️ 박사행 추천", false)
+        TRANSFER(10, "🗑️ 박사행 추천", false),
+        /** 값이 미확정이라 비교하지 않은 기록. 확인 전까지 보관으로 취급하되 순위는 맨 뒤에 둔다. */
+        NEEDS_CHECK(11, "⚠️ 확인 필요", true)
     }
 
     data class ComparedItem(
@@ -34,8 +36,13 @@ object PokemonComparator {
         val items: List<ComparedItem>,
         val keepCount: Int,
         val transferCount: Int,
-        val transferSearchQuery: String?
-    )
+        /** 종마다 하나씩 만든 검색어. 한 번에 합치면 다른 종의 같은 CP까지 걸린다. */
+        val transferSearchQueries: List<String>,
+        /** 보관 기록과 구분되지 않아 검색어에서 뺀 박사행 개체 수. */
+        val transferQuerySkipped: Int
+    ) {
+        val transferSearchQuery: String? get() = transferSearchQueries.firstOrNull()
+    }
 
     /** 보관함 그룹/개체 정렬 기준. */
     enum class GroupItemSort {
@@ -52,7 +59,9 @@ object PokemonComparator {
         entries: List<HistoryEntry>,
         groupByFamily: Boolean = true,
         config: EvaluatorConfig = EvaluatorSettings.current(),
-        itemSort: GroupItemSort = GroupItemSort.ROLE_PRIORITY
+        itemSort: GroupItemSort = GroupItemSort.ROLE_PRIORITY,
+        /** 검색 필터를 적용하기 전 전체 기록(박사행 검색어가 보관 개체를 건드리지 않는지 확인용). */
+        allEntries: List<HistoryEntry> = entries
     ): List<SpeciesGroup> {
         if (entries.isEmpty()) return emptyList()
         val cfg = EvaluatorSettings.sanitize(config)
@@ -71,7 +80,7 @@ object PokemonComparator {
             val compared = compareGroup(list, cfg, itemSort)
             val keepCount = compared.count { it.role.isKeep }
             val transferItems = compared.filter { !it.role.isKeep }.map { it.entry }
-            val query = buildTransferSearchQuery(transferItems)
+            val query = buildTransferSearchQueries(transferItems, allEntries)
             groups.add(
                 SpeciesGroup(
                     groupKey = key,
@@ -79,7 +88,8 @@ object PokemonComparator {
                     items = compared,
                     keepCount = keepCount,
                     transferCount = transferItems.size,
-                    transferSearchQuery = query
+                    transferSearchQueries = query.queries,
+                    transferQuerySkipped = query.skipped
                 )
             )
         }
@@ -128,11 +138,17 @@ object PokemonComparator {
     }
 
     private fun compareGroup(
-        list: List<HistoryEntry>,
+        group: List<HistoryEntry>,
         cfg: EvaluatorConfig,
         itemSort: GroupItemSort
     ): List<ComparedItem> {
         val assigned = HashMap<Long, Pair<KeepRole, String>>()
+        // 0) 미확정 기록은 순위 계산에 넣지 않는다(잘못 읽은 값이 다른 개체를 박사행으로 밀어낼 수 있다).
+        val (unchecked, list) = group.partition { it.needsCheck }
+        for (e in unchecked) {
+            val why = if (e.formUncertain) "그림자·맥스 여부 미확정" else "개체값 미확정"
+            assigned[e.id] = KeepRole.NEEDS_CHECK to "$why · ✏️에서 확인하면 비교에 포함돼요"
+        }
         val raidSorted = list.sortedWith(
             compareByDescending<HistoryEntry> { it.ivTotal == 45 }
                 .thenByDescending { it.atk == 15 && it.ivTotal >= 43 }
@@ -249,7 +265,7 @@ object PokemonComparator {
             val cpPart = it.cp?.let { c -> "CP $c " } ?: ""
             "${cpPart}(${it.atk}/${it.def}/${it.sta})"
         }
-        val items = list.map { e ->
+        val items = group.map { e ->
             val tags = buildTags(e)
             val pair = assigned[e.id] ?: run {
                 val reason = when {
@@ -409,20 +425,57 @@ object PokemonComparator {
         return "$header\n${summary.role.badge} · 보관 ${summary.keepCount} / 박사행 ${summary.transferCount}"
     }
 
+    data class TransferQueries(val queries: List<String>, val skipped: Int)
+
     /**
-     * 포켓몬 GO 검색창에 붙여넣어 박사행 개체를 한 번에 찾을 수 있는 문자열 생성.
-     * 예: `미뇽&cp512,cp641` 또는 여러 종이 섞여 있으면 `cp512,cp641`.
+     * 포켓몬 GO 검색창에 붙여넣을 박사행 검색어를 종마다 하나씩 만든다(예: `미뇽&cp512,cp641`).
+     *  - 종이 섞이면 이름과 CP의 짝이 깨져 엉뚱한 개체가 걸리므로 절대 합치지 않는다.
+     *  - 이름을 모르는 기록은 CP만으로 검색하게 되므로 제외한다.
+     *  - [allEntries]의 박사행이 아닌 기록이 같은 검색어에 걸릴 수 있으면 그 CP를 제외한다.
      */
-    fun buildTransferSearchQuery(transferEntries: List<HistoryEntry>): String? {
-        val withCp = transferEntries.filter { it.cp != null && it.cp > 0 }
-        if (withCp.isEmpty()) return null
-        val distinctCps = withCp.map { it.cp!! }.distinct().sorted()
-        val cpPart = distinctCps.joinToString(",") { "cp$it" }
-        val distinctBaseNames = withCp.map { it.name.removePrefix("그림자 ").trim() }.distinct()
-        return if (distinctBaseNames.size == 1 && distinctBaseNames[0].isNotBlank() && distinctBaseNames[0] != "이름 미인식") {
-            "${distinctBaseNames[0]}&$cpPart"
-        } else {
-            cpPart
+    fun buildTransferSearchQueries(
+        transferEntries: List<HistoryEntry>,
+        allEntries: List<HistoryEntry> = transferEntries
+    ): TransferQueries {
+        val transferIds = transferEntries.mapTo(HashSet()) { it.id }
+        val others = allEntries.filter { it.id !in transferIds && it.cp != null }
+        val cpsByName = LinkedHashMap<String, MutableSet<Int>>()
+        var skipped = 0
+        for (e in transferEntries) {
+            val name = searchNameOf(e)
+            val cp = e.cp
+            // 게임 검색은 이름 일부만 같아도 걸린다(예: '뮤' → '뮤츠').
+            val collides = others.any { o ->
+                o.cp == cp && (o.speciesId == null || searchNameOf(o)?.contains(name.orEmpty()) != false)
+            }
+            if (name == null || cp == null || cp <= 0 || collides) {
+                skipped++
+                continue
+            }
+            cpsByName.getOrPut(name) { sortedSetOf() }.add(cp)
         }
+        return TransferQueries(
+            queries = cpsByName.map { (name, cps) -> "$name&" + cps.joinToString(",") { "cp$it" } },
+            skipped = skipped
+        )
+    }
+
+    private fun searchNameOf(e: HistoryEntry): String? {
+        if (e.speciesId == null) return null
+        return e.name.removePrefix("그림자 ").trim().takeIf { it.isNotEmpty() }
+    }
+
+    /** 삭제 확인을 누른 시점의 최신 기록으로 다시 판정해, 여전히 박사행인 [ids]만 돌려준다. */
+    fun stillTransferable(
+        ids: Collection<Long>,
+        entries: List<HistoryEntry>,
+        groupByFamily: Boolean,
+        config: EvaluatorConfig = EvaluatorSettings.current()
+    ): List<Long> {
+        val wanted = ids.toSet()
+        return groupAndCompare(entries, groupByFamily, config)
+            .flatMap { it.items }
+            .filter { it.role == KeepRole.TRANSFER && it.entry.id in wanted }
+            .map { it.entry.id }
     }
 }

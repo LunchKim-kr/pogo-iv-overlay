@@ -75,6 +75,44 @@ class PokemonComparatorTest {
     }
 
     @Test
+    fun uncheckedRecordsAreNeverTransferredAndNeverOutrankOthers() {
+        val list = listOf(
+            entry(1, "dratini", "미뇽", 512, 10, 11, 12, "FAMILY_DRATINI").copy(ivVerified = true),
+            entry(2, "dratini", "미뇽", 600, 15, 15, 14, "FAMILY_DRATINI").copy(ivVerified = false),
+            entry(3, "dratini", "미뇽", 700, 0, 0, 0, "FAMILY_DRATINI"),
+            entry(4, "dratini", "미뇽", 800, 3, 3, 3, "FAMILY_DRATINI").copy(ivVerified = true, formUncertain = true)
+        )
+        val group = PokemonComparator.groupAndCompare(list).single()
+        val roles = group.items.associate { it.entry.id to it.role }
+        for (id in 2L..4L) assertEquals(PokemonComparator.KeepRole.NEEDS_CHECK, roles[id])
+        assertEquals("미뇽&cp512", group.transferSearchQuery)
+        // 미확정 기록(98%)에 밀렸다는 이유가 붙으면 안 된다.
+        assertFalse(group.items.first { it.entry.id == 1L }.reason.contains("15/15/14"))
+        assertEquals(listOf(1L), PokemonComparator.stillTransferable(listOf(1L, 2L, 3L, 4L), list, true))
+    }
+
+    @Test
+    fun transferQueriesStayPerSpeciesAndSkipKeptLookalikes() {
+        val low = entry(1, "dratini", "미뇽", 512, 3, 3, 3, "F")
+        val other = entry(2, "dragonair", "신뇽", 700, 3, 3, 3, "F")
+        val mixed = PokemonComparator.buildTransferSearchQueries(listOf(low, other))
+        assertEquals(listOf("미뇽&cp512", "신뇽&cp700"), mixed.queries)
+
+        // 같은 이름·CP의 보관 개체가 있으면 게임에서 구분할 수 없다.
+        val kept = entry(3, "dratini", "미뇽", 512, 15, 15, 15, "F")
+        val guarded = PokemonComparator.buildTransferSearchQueries(listOf(low, other), listOf(low, other, kept))
+        assertEquals(listOf("신뇽&cp700"), guarded.queries)
+        assertEquals(1, guarded.skipped)
+
+        // '뮤' 검색은 '뮤츠'도 찾는다. 이름을 모르는 기록은 검색어를 만들지 않는다.
+        val mew = entry(4, "mew", "뮤", 900, 1, 1, 1, "M")
+        val mewtwo = entry(5, "mewtwo", "뮤츠", 900, 15, 15, 15, "N")
+        assertTrue(PokemonComparator.buildTransferSearchQueries(listOf(mew), listOf(mew, mewtwo)).queries.isEmpty())
+        val unknown = mew.copy(id = 6, speciesId = null, name = "이름 미인식")
+        assertTrue(PokemonComparator.buildTransferSearchQueries(listOf(unknown)).queries.isEmpty())
+    }
+
+    @Test
     fun gigantamaxAndShadowAreProtectedFromTransfer() {
         val list = listOf(
             entry(1, "charizard", "리자몽", 2800, 15, 15, 14, "FAMILY_CHARMANDER"),

@@ -4,7 +4,7 @@
 > 코드·데이터·릴리스 규칙을 실제 저장소 내용과 1:1로 대조해 정리한 인수인계 문서입니다.
 >
 > - 기준 커밋: `2136177` (`fix: v3.2.0 CI 단위 테스트 수정`, 2026-12-30)
-> - 기준 버전: **v3.3.0 / versionCode 10**
+> - 기준 버전: **v3.4.0 / versionCode 11**
 > - 저장소: <https://github.com/LunchKim-kr/pogo-iv-overlay> (Public, 기본 브랜치 `main`)
 > - 주요 이력:
 >   - `c6f9b26` — v2.2.2 (포켓몬 대표색 비교 기반 이로치 자동 인식)
@@ -12,6 +12,7 @@
 >   - `c686449` — v3.1.0 (저장된 포켓몬 자동 인식 배너 + 스캔 카드 보관함 비교 표시)
 >   - `0ec3554` / `2136177` — v3.2.0 (갤럭시 폴드 2·3분할 자동 감지/수동 영역 지정, 반짝반짝 인식·모래 50% 할인, 20년 이전 포획 인식·보호, 보관함 저장순 정렬)
 >   - **v3.3.0** (그림자·다이맥스 상호배타 분리·사용자 수정 자동 보존, 의상 포켓몬 인식/보호, 파이리·리자드 등 진화체 인식 개선, 분할화면 CP 2.2x 업스케일·고대비 OCR 강화, 메가진화 보유 개체 분류 및 메가 폼 칩)
+>   - **v3.4.0** (막대 신뢰도와 확인 전 저장 보류, 그림자/맥스 불확실 상태, CP 후보 비교·일치 확인, CP/기록 직접 수정, 진단 파일 공유)
 >
 > 이 문서를 고칠 때는 **반드시 코드를 먼저 읽고** 문서를 맞추세요. 문서와 코드가 어긋나면 코드가 진실입니다.
 
@@ -29,7 +30,7 @@ ML Kit OCR + 픽셀 분석으로 읽고, **개체값(IV)**·리그별 순위·�
 | --- | --- |
 | 앱 이름 | `포고 개체값 도우미` (`res/values/strings.xml` → `app_name`) |
 | 패키지 / namespace / applicationId | `com.pogoivoverlay` |
-| 현재 버전 | `versionName = "3.3.0"`, `versionCode = 10` (`app/build.gradle.kts`, 루트 `version.json`) |
+| 현재 버전 | `versionName = "3.4.0"`, `versionCode = 11` (`app/build.gradle.kts`, 루트 `version.json`) |
 | SDK | `minSdk 26`, `targetSdk 34`, `compileSdk 34` |
 | 언어/툴체인 | Kotlin 1.9.24, AGP 8.5.2, Gradle 8.7, JDK 17 |
 | 화면 구성 | Material `TabLayout` 3탭 — `홈` / `보관함 · 비교` / `설정` |
@@ -39,7 +40,7 @@ ML Kit OCR + 픽셀 분석으로 읽고, **개체값(IV)**·리그별 순위·�
 | 도감 데이터 | `assets/pokemon_db.json` — **1,754종/폼**, 도감번호 1~1025 |
 | 기본 랭킹 데이터 | `assets/rankings_default.json` — 슈퍼 1,157 / 하이퍼 853 / 마스터 410종 (`updated: 2026-12-16`) |
 | 레거시 데이터 | `LegacyMoveDatabase.kt` — **71종** 특전기술·진화 보류 안내 내장 |
-| 단위 테스트 | **129개** (`app/src/test/java/com/pogoivoverlay/`, 14개 파일) |
+| 단위 테스트 | **164개** (`app/src/test/java/com/pogoivoverlay/`) |
 
 ### 1.2 핵심 기능 목록
 
@@ -84,10 +85,10 @@ ML Kit OCR + 픽셀 분석으로 읽고, **개체값(IV)**·리그별 순위·�
 
 ```json
 {
-  "versionCode": 10,
-  "versionName": "3.3.0",
+  "versionCode": 11,
+  "versionName": "3.4.0",
   "apkUrl": "https://github.com/LunchKim-kr/pogo-iv-overlay/releases/download/latest-build/app-debug.apk",
-  "notes": "v3.3.0: 그림자·다이맥스 상호배타 분리 및 사용자 수정 자동 보존, 의상 포켓몬 인식/보호, 파이리·리자드 등 진화체 인식 개선(사탕/메가에너지 필터·평가 말풍선·CP 타당성), 분할화면 CP 2.2x 업스케일·고대비 OCR 강화, 메가진화 보유 개체 분류/폼 칩 추가"
+  "notes": "v3.4.0: 막대를 확실히 읽지 못하면 자동 저장하지 않고 확인 요청(박사행·일괄 삭제에서도 제외), 어둡거나 노란 화면의 막대 인식 보강, 그림자·다이맥스가 애매하면 카드에서 선택, CP 직접 수정과 보관함 기록 수정, 고친 CP·개체값을 재스캔 때 그대로 복원, 박사행 검색어를 종별로 분리, 펼친 폴드 분할화면 분석 개선, 진단 파일 공유 추가"
 }
 ```
 
@@ -177,6 +178,8 @@ JVM 단위 테스트가 클래스패스에서 `pokemon_db.json` / `rankings_defa
 | `OverlayService.kt` | 1,865 | 포그라운드 서비스 + MediaProjection + `VirtualDisplay`/`ImageReader`, FAB(즉시 복구)·결과 카드(루트 드래그·미니 모드·경고/보관함 비교)·**자동 인식 배너**(1.2초 감시)·이름/쇼케이스 입력 창, `overlay_ui_prefs` 위치 기억 | 예 | ✗ |
 | `IvAnalyzer.kt` | 492 | 캡처 1장 분석 + **초경량 상단 OCR(`quickScanIdentity`)**: ML Kit 한/영 OCR, 480px 축소 버퍼 1회 생성 재사용(그림자/정화/맥스/이로치), CP·타입·키/몸무게·사이즈 파싱 | 예(Bitmap/ML Kit) | ✗ |
 | `VisualFeatureDetector.kt` | 647 | 순수 픽셀·텍스트 판정: 그림자(보라 하늘+정화 버튼+측면 오라+`화풀이`), 정화(`정화된`/`은혜갚기`), 다이맥스/거다이맥스(OCR+마젠타 배경), 이로치 대표색, 특별/로케이션 배경, 한국어 타입 | ✗ | ✓ `VisualFeatureDetectorTest`(25) |
+| `CpReader.kt` | - | 여러 OCR 패스의 CP 후보 수집·순위, 최대 HP 파싱, 종·CP·IV·HP 일치 확인(경고만, 값을 만들어 내지 않음) | ✗ | ✓ `CpReaderTest` |
+| `DiagnosticExporter.kt` | - | 마지막 스캔의 가린 그림 + 측정값 zip(사용자가 공유를 누를 때만 생성, OCR 원문 미포함) | 예 | ✗ |
 | `ScreenRegionDetector.kt` | - | 갤럭시 폴드 2·3분할 경계선 재귀 탐지, 수동 영역(`NormalizedRect`), 자기 앱 UI 배제 | ✗ | ✓ `ScreenRegionDetectorTest`(3) |
 | `BarDetector.kt` | 516 | 순수 픽셀 IV 막대 감지. 화이트 카드 3×5 셀 주 전략(분할 창 비율 여유 확대), 다크 카드 폴백 | ✗ | ✓ `BarDetectorTest`(5) |
 | `PokemonEvaluator.kt` | 1,170 | `PokemonMeta`, `MetaRankInfo`, `League`, `LeagueStat`, `CandidateResult`, **`PokemonDatabase`**(로딩/매칭/폼/진화), `RecommendationType`, `Evaluation`, **`PokemonEvaluator`**(정밀 판정·CP 함정·그림자 보정·특수개체 보호·레거시 안내) | 부분(`ensureLoaded(Context)`만) | ✓ `PokemonDatabaseTest`(22), `PokemonEvaluatorTest`(12) |
@@ -416,7 +419,8 @@ v3.0.0부터 `IvAnalyzer`가 **480px 축소 버퍼(`extractSmallFrame`)를 1회�
 - 픽셀: ① 상단 좌우 모서리 하늘이 **짙은 보라/남색** 비율 **≥ 0.40**
   ② 동작 버튼 자리(x 18~40%, y 58~67%)에 **분홍/살구 정화 버튼** ≥ 0.08 또는 **연두 강화 버튼이 없음**(< 0.08).
   ③ 버튼이 평가 카드에 가려졌을 때(`!salmonButton && !greenButton`) 중상단 포켓몬 양옆(`x 15~32%, 68~85%, y 20~34%`) 보라 오라 비율 ≥ 0.30이면 그림자로 인정.
-- `visualShadow = purpleSky && (salmonButton || !greenButton || sideAuraFraction >= 0.30)`.
+- **v3.4.0**: 보라 하늘만으로는 그림자로 확정하지 않는다. 보라 하늘 + 정화 버튼, 또는 보라 하늘 + 강화 버튼 없음 + 배경보다 밝은 불꽃 ≥ 0.30일 때만 그림자이고,
+  보라 하늘만 있으면 `uncertain`이다. OCR이 그림자와 맥스를 동시에 가리키는데 화면 근거가 없어도 `uncertain`이며, 카드에서 사용자가 고른다.
 
 #### 다이맥스 / 거다이맥스 — `detectMaxForm()`
 - OCR: `gigantamaxKeywordIn()`(`거다이맥스`/`gigantamax`/`g-max`/`거다이`), `dynamaxKeywordIn()`(`다이맥스`/`dynamax`/`d-max`/`맥스기술`/`맥스배틀`/`맥스파티클`/`max move`).
@@ -502,6 +506,14 @@ XXL 보너스   = 178 (사이즈 태그가 XXL일 때만)
 - 기록 저장소: `filesDir/appraisal_history.json` (최신이 앞, 원자적 쓰기). 신규 필드(`isPurified`, `isDynamax`, `isGigantamax`, `greatCpTrap`, `ultraCpTrap`, `familyKey`, `verdictType`, `verdictHeadline`)는 기본값 포함으로 기존 기록과 하위 호환.
 - **종별 정리 (`PokemonComparator`)**: 진화계열(`familyKey`) 또는 동일 종 기준으로 묶고 `KeepRole`(100%/레이드1군/슈퍼1등/하이퍼1등/그림자핵심/특수개체/쇼케이스1등/교환/예비/박사행) 자동 부여 + **박사행 CP 검색어(`미뇽&cp512,cp641`)** 생성.
 
+#### 확인 상태와 저장 규칙 (v3.4.0)
+- `BarDetector.Result.confident`가 false면 **자동 저장하지 않는다.** 카드의 `💾 이 값으로 저장`을 누르면 `ivVerified = true`로 저장하고,
+  고치기만 하고 닫으면 `ivVerified = false`로 따로 남긴다. 아무것도 안 고쳤으면 저장하지 않는다.
+- `HistoryEntry.needsCheck`인 기록은 역할이 `NEEDS_CHECK`이며 순위 비교·박사행 추천·일괄 삭제에서 빠진다.
+  v3.3.0 이전 기록은 0/0/0만 확인 대상이다(인식 실패와 진짜 0%를 구분할 수 없음).
+- `raw*` 필드는 고치기 전 자동 인식 값이다. 같은 오독이 다시 나오면 고친 CP·IV를 복원한다. IV가 빠진 지문은 불러오기 제안에만 쓴다.
+- 카드와 보관함 수정은 반드시 `updateIfUnchanged()`로 저장한다. 다른 화면에서 수정·삭제된 기록을 되살리거나 덮어쓰지 않기 위해서다.
+
 ### 5.9 PvPoke 랭킹 자동 갱신 (`RankingUpdater`)
 
 - 원본(인증 불필요, PvPoke master 브랜치 overall/all):
@@ -520,6 +532,7 @@ XXL 보너스   = 178 (사이즈 태그가 XXL일 때만)
 | `filesDir/appraisal_history.json` | 분석 기록 | `HistoryRepository` |
 | `filesDir/pvpoke_rankings_cache.json` | 내려받은 PvPoke 랭킹 | `RankingUpdater.CACHE_FILE` |
 | `cacheDir/updates/pogo-iv-overlay-update.apk` | 다운로드한 업데이트 APK | `AppUpdater.updateFile()` |
+| `cacheDir/diagnostics/*.zip` | 공유한 진단 파일(하루 뒤 다음 공유 때 삭제) | `DiagnosticExporter` |
 | SharedPreferences `evaluator_settings` | 추천 기준선 + 오버레이/인식 옵션 10개 값 | `EvaluatorSettings` |
 | SharedPreferences `overlay_ui_prefs` | FAB(`fab_x/y`)·결과 카드(`card_x/y`)·자동 배너(`banner_x/y`) 위치 + 수동 스캔 영역(`scan_region`) | `OverlayService` |
 | SharedPreferences `pogo_app_updater` | `last_check`(업데이트 확인 시각) | `AppUpdater.PREFS` |
@@ -640,13 +653,13 @@ v2.2.2 커밋 `c6f9b26`의 CI(run `49965556687`)와 이 문서를 추가한 커�
 
 ## 10. 인수인계 요약 (TL;DR)
 
-- **앱**: `com.pogoivoverlay`, **v3.2.0(code 9)**, Kotlin/AGP 8.5.2/Gradle 8.7/JDK 17, minSdk 26/target 34.
+- **앱**: `com.pogoivoverlay`, **v3.4.0(code 11)**, Kotlin/AGP 8.5.2/Gradle 8.7/JDK 17, minSdk 26/target 34.
 - **구조**: `MainActivity`(3탭: 홈/보관함·비교/설정) + `OverlayService`(캡처·FAB 즉시 복구·루트 드래그 카드·자동 인식 배너) + `IvAnalyzer`(전체/경량 상단 OCR)
   + 순수 로직(`VisualFeatureDetector`, `BarDetector`, `IvRankCalculator`, `ShowcaseCalculator`, `LegacyMoveDatabase`, `PowerUpCalculator`, `PokemonComparator`, `EvaluatorSettings`, `HistoryRepository`, `RankingUpdater`, `AppUpdater` 순수 부분)
   + `PokemonEvaluator.kt`(`PokemonDatabase` 포함).
 - **데이터**: `assets/pokemon_db.json`(1,754종/폼), `assets/rankings_default.json`(PvPoke 3리그), `LegacyMoveDatabase.kt`(71종).
 - **릴리스**: 고정 키 `app/pogo-shared.keystore` 유지, **`versionCode`·`versionName`을 `app/build.gradle.kts`와
-  루트 `version.json` 두 곳에 함께** 올리고 `main` 푸시 → CI가 테스트(121개)·APK·Release `latest-build` 갱신.
-- **검증**: `./gradlew testDebugUnitTest` (121개), CI 그린 확인.
+  루트 `version.json` 두 곳에 함께** 올리고 `main` 푸시 → CI가 테스트·APK·Release `latest-build` 갱신.
+- **검증**: `./gradlew testDebugUnitTest` (164개), CI 그린 확인.
 - **주의**: 모든 인식은 휴리스틱이며, 사용자가 카드에서 `−/+`·이름 변경·폼/특수 5종 칩·쇼케이스 입력으로
   **직접 정정**할 수 있게 설계되어 있습니다. 새 기능도 이 "자동 + 1탭 정정" 패턴을 유지하세요.

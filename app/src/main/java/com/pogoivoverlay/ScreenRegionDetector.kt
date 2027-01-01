@@ -285,6 +285,29 @@ object ScreenRegionDetector {
         )
     }
 
+    /** 3·4분할에서 한쪽 반이 다시 위아래로 나뉜 경우의 폴백 후보(사분면). */
+    fun quadrantPanes(width: Int, height: Int): List<PaneRect> {
+        val midX = width / 2
+        val midY = height / 2
+        return listOf(
+            PaneRect(0, 0, midX, midY),
+            PaneRect(midX, 0, width, midY),
+            PaneRect(0, midY, midX, height),
+            PaneRect(midX, midY, width, height)
+        )
+    }
+
+    /**
+     * 전체 화면으로 읽은 결과가 실제로 한 창의 것인지 본다.
+     * 막대나 CP 글자가 화면 가운데를 가로지르면 창 하나가 전체를 쓰는 것이므로 true.
+     * [cpLeft]/[cpRight]를 모르면 막대만으로 판단한다. 모든 좌표는 화면 폭 대비 0~1.
+     */
+    fun spansWholeScreen(barLeft: Float, barRight: Float, cpLeft: Float?, cpRight: Float?): Boolean {
+        fun crossesMiddle(l: Float, r: Float) = l < 0.49f && r > 0.51f
+        if (crossesMiddle(barLeft, barRight)) return true
+        return cpLeft != null && cpRight != null && crossesMiddle(cpLeft, cpRight)
+    }
+
     /** IV 버튼 좌표([tapX], [tapY])가 속한 패널을 최우선 순서로 배치한다. */
     fun orderCandidatesForTap(
         panes: List<PaneRect>,

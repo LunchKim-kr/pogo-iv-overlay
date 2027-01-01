@@ -105,6 +105,8 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginStart="8dp"
+            android:clickable="true"
+            android:focusable="true"
             android:text="@string/card_cp_unknown"
             android:textColor="#FFFFCC80"
             android:textSize="14sp"
@@ -123,6 +125,24 @@
             android:textStyle="bold" />
 
     </LinearLayout>
+
+    <!-- 사용자의 확인이 필요할 때만 나타나는 버튼 줄 -->
+    <HorizontalScrollView
+        android:id="@+id/actionRow"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="6dp"
+        android:scrollbars="none"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:id="@+id/actionChips"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal" />
+
+    </HorizontalScrollView>
 
     <!-- 미니 모드 요약 (연속 스캔용) -->
     <LinearLayout

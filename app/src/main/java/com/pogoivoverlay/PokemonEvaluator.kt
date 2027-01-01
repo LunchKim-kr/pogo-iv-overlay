@@ -356,19 +356,19 @@ object PokemonDatabase {
     }
 
     /**
-     * 그림자 폼에서 비그림자(일반 또는 동일 지역폼)로 되돌린다.
+     * 그림자·메가·원시 폼을 기본 폼(일반 또는 동일 지역폼)으로 되돌린다.
      * 다이맥스/거다이맥스/정화/메가 전환 시 사용한다.
      */
     fun nonShadowFormOf(meta: PokemonMeta): PokemonMeta? {
-        if (!meta.shadow) return meta
+        if (!meta.shadow && !meta.isMegaOrPrimal) return meta
         ensureAutoLoaded()
         val sameDex = byDex[meta.dex] ?: return null
         val regionPrefix = REGION_FORM_LABELS.firstOrNull { meta.ko.contains("$it ") }
         return if (regionPrefix != null) {
-            sameDex.firstOrNull { !it.shadow && !it.mega && it.ko.startsWith("$regionPrefix ") }
+            sameDex.firstOrNull { !it.shadow && !it.isMegaOrPrimal && it.ko.startsWith("$regionPrefix ") }
         } else {
-            sameDex.firstOrNull { !it.shadow && !it.mega && it.defaultForm && formLabelOf(it) == FORM_NORMAL }
-                ?: sameDex.firstOrNull { !it.shadow && !it.mega && formLabelOf(it) == FORM_NORMAL }
+            sameDex.firstOrNull { !it.shadow && !it.isMegaOrPrimal && it.defaultForm && formLabelOf(it) == FORM_NORMAL }
+                ?: sameDex.firstOrNull { !it.shadow && !it.isMegaOrPrimal && formLabelOf(it) == FORM_NORMAL }
         }
     }
 
