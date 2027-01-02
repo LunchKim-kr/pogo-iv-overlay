@@ -45,6 +45,14 @@
     <string name="fab_badge">IV</string>
     <string name="card_drag_handle">≡ IV 분석 (드래그 이동)</string>
     <string name="card_name_unknown">이름 미인식</string>
+    <string name="card_name_estimated">%1$s (예상)</string>
+    <string name="card_name_estimated_note">🔎 별명이라 CP·HP·개체값으로 추정했어요 · 맞는 이름을 눌러 주세요</string>
+    <string name="action_name_ok">✔ %1$s 맞음</string>
+    <string name="showcase_estimated">(추정)</string>
+    <string name="card_cp_computed">CP %1$d (계산)</string>
+    <string name="card_cp_computed_note">🧮 CP가 가려져 HP·개체값으로 계산했어요</string>
+    <string name="card_cp_options_note">CP가 가려졌어요 · 화면과 같은 CP를 눌러 주세요</string>
+    <string name="showcase_hidden_hint">키·몸무게가 가려졌어요 · 조사하기 전 화면에서 IV를 먼저 누르거나, 여기를 눌러 입력</string>
     <string name="card_cp_unknown">CP --</string>
     <string name="label_attack">공격</string>
     <string name="label_defense">방어</string>

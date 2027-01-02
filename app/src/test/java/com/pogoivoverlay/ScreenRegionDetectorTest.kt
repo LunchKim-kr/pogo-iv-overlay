@@ -38,6 +38,30 @@ class ScreenRegionDetectorTest {
         assertTrue(ordered.first().top >= 180)
     }
 
+    /**
+     * 조사 화면의 흰 카드 안 빈 줄(이름과 HP 막대 사이 등)을 분할선으로 보면 CP·이름·막대가
+     * 서로 다른 창으로 흩어진다(v3.4.0까지의 실제 오류).
+     */
+    @Test
+    fun blankRowsInsideTheWhiteCardAreNotDividers() {
+        val w = 360
+        val h = 771
+        val px = IntArray(w * h)
+        for (y in 0 until h) for (x in 0 until w) {
+            val inCard = y >= 180 && x in 7..(w - 8)
+            px[y * w + x] = when {
+                !inCard -> argb(205, 160, 75)
+                // 이름, 반짝반짝 문구, HP 막대, HP 숫자
+                y in 235..262 && x in 120..250 && (x / 6) % 2 == 0 -> argb(70, 100, 105)
+                y in 285..292 && x in 88..268 -> argb(105, 225, 170)
+                y in 300..312 && x in 145..210 && (x / 4) % 2 == 0 -> argb(90, 110, 110)
+                y in 355..375 && x in 40..320 && (x / 5) % 2 == 0 -> argb(90, 90, 100)
+                else -> argb(252, 252, 252)
+            }
+        }
+        assertEquals(1, ScreenRegionDetector.detectSplitPanes(px, w, h).size)
+    }
+
     @Test
     fun uniformFullScreenReturnsSinglePane() {
         val w = 240

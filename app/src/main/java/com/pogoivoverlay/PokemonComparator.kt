@@ -146,7 +146,11 @@ object PokemonComparator {
         // 0) 미확정 기록은 순위 계산에 넣지 않는다(잘못 읽은 값이 다른 개체를 박사행으로 밀어낼 수 있다).
         val (unchecked, list) = group.partition { it.needsCheck }
         for (e in unchecked) {
-            val why = if (e.formUncertain) "그림자·맥스 여부 미확정" else "개체값 미확정"
+            val why = when {
+                e.nameEstimated -> "포켓몬 이름 미확정"
+                e.formUncertain -> "그림자·맥스 여부 미확정"
+                else -> "개체값 미확정"
+            }
             assigned[e.id] = KeepRole.NEEDS_CHECK to "$why · ✏️에서 확인하면 비교에 포함돼요"
         }
         val raidSorted = list.sortedWith(

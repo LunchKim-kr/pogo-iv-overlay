@@ -8,12 +8,18 @@ import kotlin.math.floor
  * (순수 Kotlin, JVM 단위 테스트 가능)
  *
  * 처음 나온 숫자를 바로 CP로 확정하지 않고 읽힌 후보를 모두 모아 근거로 순위를 매긴다.
- * 화면에서 읽지 않은 숫자를 계산으로 만들어 내지는 않는다.
+ * 날개 같은 것에 CP가 가려졌을 때만 종·IV·최대 HP로 계산하며([complete]), 그 값은 화면에 계산값이라고 표시한다.
  */
 object CpReader {
 
     /** OCR 한 줄. [top]은 화면 높이 기준 픽셀, [source]는 어느 OCR 패스에서 읽었는지. */
-    data class Line(val text: String, val top: Int?, val source: String)
+    data class Line(
+        val text: String,
+        val top: Int?,
+        val source: String,
+        /** 줄 가운데의 가로 위치(0~1). CP는 항상 화면 가운데에 있다. 모르면 null. */
+        val centerX: Float? = null
+    )
 
     data class Candidate(
         val value: Int,
@@ -33,9 +39,44 @@ object CpReader {
     private val clockOrDateRegex = Regex("\\d{4}\\s*[-./년]\\s*\\d{1,2}|\\d{1,2}\\s*:\\s*\\d{2}")
     private val unitRegex = Regex("(?i)HP|\\b(?:5G|4G|LTE|Wi-?Fi)\\b|%|kg|\\d+\\s*/\\s*\\d+|\\d+(?:\\.\\d+)?\\s*m\\b")
     private val numberRegex = Regex("(?<![0-9.,])(?:\\d,\\d{3}|\\d{2,4})(?![0-9.,])")
-    private val hpRegex = Regex("(?i)(\\d{1,3})\\s*/\\s*(\\d{1,3})(?=\\s*HP|\\D|$)")
+    /** 'CP'가 통째로 뭉개져 한두 글자만 남은 줄: "04286", "P4286", "(P 812", "ce 1,234". */
+    private val brokenPrefixRegex =
+        Regex("(?i)^[^0-9A-Za-z가-힣]*(?:[CGOQ0]\\s*[A-Za-z]?|[(\\[{<]\\s*[Pp]|P)\\s*[:.;,\\-]?\\s*([1-9][0-9OolISsB,]{1,5})[^0-9A-Za-z가-힣]*$")
+    private val labelOnlyRegex = Regex("(?i)^[^0-9A-Za-z가-힣]*C\\s*P[^0-9A-Za-z가-힣]*$")
+    private val hpSlashRegex = Regex("(?i)(?<![0-9.,])(\\d{1,3})\\s*[/|\\\\]\\s*(\\d{1,3})(?![0-9.,%])")
+    private val hpPairRegex = Regex("(?<![0-9.,])(\\d{2,3})\\s+(\\d{2,3})(?![0-9.,%])")
+    private val hpWordRegex = Regex("(?i)H\\s*P")
     private val validCp = 10..6500
     private val yearRange = 2016..2029
+
+    /**
+     * 주변보다 밝은 무채색 획만 검은 글자로 남긴 그림을 만든다.
+     * 반짝반짝·스페셜 배경처럼 하늘 자체가 밝으면 고정 밝기 기준으로는 글자와 배경이 한 덩어리가 되기 때문이다.
+     */
+    fun localContrastText(px: IntArray, w: Int, h: Int): IntArray {
+        fun low(c: Int) = minOf((c shr 16) and 0xFF, (c shr 8) and 0xFF, c and 0xFF)
+        val sum = LongArray((w + 1) * (h + 1))
+        for (y in 0 until h) {
+            var row = 0L
+            for (x in 0 until w) {
+                row += low(px[y * w + x])
+                sum[(y + 1) * (w + 1) + x + 1] = sum[y * (w + 1) + x + 1] + row
+            }
+        }
+        val rad = maxOf(8, h / 6)
+        return IntArray(w * h) { i ->
+            val x = i % w
+            val y = i / w
+            val x0 = maxOf(0, x - rad)
+            val x1 = minOf(w, x + rad + 1)
+            val y0 = maxOf(0, y - rad)
+            val y1 = minOf(h, y + rad + 1)
+            val total = sum[y1 * (w + 1) + x1] - sum[y0 * (w + 1) + x1] - sum[y1 * (w + 1) + x0] + sum[y0 * (w + 1) + x0]
+            val mean = total / ((x1 - x0) * (y1 - y0))
+            val v = low(px[i])
+            if (v >= 165 && v >= mean + 22) 0xFF000000.toInt() else 0xFFFFFFFF.toInt()
+        }
+    }
 
     /** 줄 전체가 CP 표시뿐인지(진단 그림에 글자를 그대로 남겨도 되는지 확인용). */
     fun isCpOnly(text: String): Boolean = cpOnlyRegex.matches(text.trim())
@@ -83,10 +124,31 @@ object CpReader {
                 continue
             }
             if (top != null && height > 0 && top <= height * 0.24f) {
+                val center = line.centerX
+                val offCenter = center != null && abs(center - 0.5f) > 0.22f
+                if (!offCenter) {
+                    val broken = brokenPrefixRegex.find(line.text)?.let { cpValue(it.groupValues[1]) }
+                    if (broken != null) {
+                        add(broken, 55 + placement, false, line)
+                        continue
+                    }
+                }
+                // 작은 'CP'와 큰 숫자가 서로 다른 줄로 나뉘어 읽힌 경우.
+                val besideLabel = lines.any {
+                    it !== line && it.source == line.source && it.top != null &&
+                        abs(it.top - top) <= height * 0.03f && labelOnlyRegex.matches(it.text)
+                }
                 for (m in numberRegex.findAll(line.text)) {
                     val v = cpValue(m.value) ?: continue
                     val preferred = top <= height * 0.19f && v !in yearRange
-                    add(v, if (preferred) 35 else 15, false, line)
+                    val value = when {
+                        besideLabel && !offCenter -> 80
+                        // 배터리·알림 숫자처럼 구석에 있는 숫자.
+                        offCenter -> 5
+                        preferred -> if (center != null) 45 else 35
+                        else -> 15
+                    }
+                    add(v, value, false, line)
                 }
             }
         }
@@ -124,19 +186,58 @@ object CpReader {
         }
     }
 
-    /** "94 / 94 HP" 형태에서 최대 HP를 읽는다. 여러 번 읽혔으면 가장 자주 나온 값. */
-    fun parseMaxHp(lines: List<String>): Int? {
-        val counts = LinkedHashMap<Int, Int>()
-        for (line in lines) {
-            if (!line.contains("HP", ignoreCase = true)) continue
-            for (m in hpRegex.findAll(line)) {
-                val cur = m.groupValues[1].toIntOrNull() ?: continue
-                val max = m.groupValues[2].toIntOrNull() ?: continue
-                if (max !in 10..600 || cur > max) continue
-                counts[max] = (counts[max] ?: 0) + 1
-            }
+    /** 이 종·IV·최대 HP로 나올 수 있는 CP. 대부분 한두 개뿐이다. 메가·원시 폼은 화면 HP가 기본 폼 기준이라 계산하지 않는다. */
+    fun possibleCps(meta: PokemonMeta?, atk: Int, def: Int, sta: Int, maxHp: Int?): List<Int> {
+        if (meta == null || maxHp == null || meta.isMegaOrPrimal) return emptyList()
+        return IvRankCalculator.CPM.indices
+            .filter { maxOf(10, floor(IvRankCalculator.CPM[it] * (meta.baseSta + sta)).toInt()) == maxHp }
+            .map { IvRankCalculator.cp(meta, atk, def, sta, IvRankCalculator.levelForIndex(it)) }
+            .distinct()
+    }
+
+    /**
+     * 가려진 CP를 [possible]에서 하나로 정할 수 있으면 돌려준다.
+     * 'CP'까지 또렷하게 읽은 숫자가 계산값의 일부가 아니면 HP나 막대를 잘못 읽은 것일 수 있으므로 정하지 않는다.
+     */
+    fun complete(readings: List<Candidate>, possible: List<Int>): Int? {
+        fun fits(value: Int, c: Candidate) = value.toString().contains(c.value.toString())
+        val clear = readings.filter { it.strictPrefix }
+        val left = possible.filter { p -> clear.all { fits(p, it) } }
+        if (left.size <= 1) return left.singleOrNull()
+        val partial = readings.filter { !it.strictPrefix && it.score >= 45 }
+        if (partial.isEmpty()) return null
+        return left.filter { p -> partial.any { fits(p, it) } }.singleOrNull()
+    }
+
+    /** HP 줄이면 최대 HP와 믿을 만한 정도. "94 / 94 HP"뿐 아니라 빗금이나 'HP'가 빠진 "94 94"도 읽는다. */
+    private fun hpIn(line: String): Pair<Int, Int>? {
+        fun valid(m: MatchResult): Pair<Int, Boolean>? {
+            val cur = m.groupValues[1].toIntOrNull() ?: return null
+            val max = m.groupValues[2].toIntOrNull() ?: return null
+            return if (max in 10..600 && cur <= max) max to (cur == max) else null
         }
-        return counts.maxByOrNull { it.value }?.key
+        val hasWord = hpWordRegex.containsMatchIn(line)
+        hpSlashRegex.findAll(line).firstNotNullOfOrNull { valid(it) }?.let { (max, full) ->
+            if (hasWord) return max to 4
+            // 'HP'가 안 읽혔으면 현재 HP와 최대 HP가 같을 때만 믿는다("3 / 20" 같은 진행도 제외).
+            if (full) return max to 2
+        }
+        hpPairRegex.findAll(line).firstNotNullOfOrNull { valid(it) }?.let { (max, full) ->
+            if (full) return max to if (hasWord) 3 else 1
+        }
+        return null
+    }
+
+    fun isHpLine(line: String): Boolean = hpIn(line) != null
+
+    /** 최대 HP를 읽는다. 여러 번 읽혔으면 근거가 가장 많은 값. */
+    fun parseMaxHp(lines: List<String>): Int? {
+        val weights = LinkedHashMap<Int, Int>()
+        for (line in lines) {
+            val (max, weight) = hpIn(line) ?: continue
+            weights[max] = (weights[max] ?: 0) + weight
+        }
+        return weights.maxByOrNull { it.value }?.key
     }
 
     /**

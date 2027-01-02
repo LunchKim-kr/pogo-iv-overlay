@@ -28,6 +28,18 @@ class IvAnalyzer : AutoCloseable {
         val pokemonName: String?,
         val meta: PokemonMeta?,
         val cp: Int?,
+        /** CP를 그대로 믿어도 되는지(종·IV·HP와 맞거나, 비교할 수 없을 때 'CP'까지 또렷이 읽음). */
+        val cpConfirmed: Boolean = false,
+        /** CP가 가려져 종·IV·최대 HP로 계산한 값인지. */
+        val cpComputed: Boolean = false,
+        /** 계산한 CP가 여러 개라 사용자가 골라야 할 때의 후보. */
+        val cpOptions: List<Int> = emptyList(),
+        /** 종·CP 판단에 쓴 근거. 가려진 CP를 다음 장면에서 다시 읽을 때 쓴다. */
+        val evidence: SpeciesInferer.Evidence? = null,
+        /** 종을 확정하지 못해 '예상'으로 보여 줘야 하는지. */
+        val nameEstimated: Boolean = false,
+        /** 예상이 틀렸을 때 고를 만한 다른 종. */
+        val nameAlternatives: List<PokemonMeta> = emptyList(),
         val atk: Int,
         val def: Int,
         val sta: Int,
@@ -80,6 +92,10 @@ class IvAnalyzer : AutoCloseable {
         val heightM: Double? = null,
         val weightKg: Double? = null,
         val sizeTag: String? = null,
+        /** 키 앞자리가 팀 리더에 가려져 종 기준값으로 채웠는지. */
+        val heightEstimated: Boolean = false,
+        /** CP·HP·말풍선이 화면 가운데를 가로지르는지(창 하나가 이 그림 전체를 쓴다는 증거). */
+        val singleWindow: Boolean = false,
         /** 화면에 보인 지역폼 단서(예: "알로라"). */
         val formHint: String? = null,
         /** 🏆 쇼케이스 예상 점수(종 기준값이 있을 때). */
@@ -151,7 +167,10 @@ class IvAnalyzer : AutoCloseable {
 
         val bars = detectBars(bitmap)
         val cpCandidates = CpReader.candidates(
-            allLines.map { CpReader.Line(it.text, it.top, it.source) },
+            allLines.map { line ->
+                val center = if (line.left != null && line.right != null) (line.left + line.right) / 2f / bitmap.width else null
+                CpReader.Line(line.text, line.top, line.source, center)
+            },
             bitmap.height
         )
         val maxHp = CpReader.parseMaxHp(allLines.map { it.text })
@@ -164,13 +183,15 @@ class IvAnalyzer : AutoCloseable {
         val backgroundFromOcr = VisualFeatureDetector.specialBackgroundKeywordIn(allText)
         val purifiedFromOcr = VisualFeatureDetector.purifiedKeywordIn(allText)
         val shadowFromOcr = VisualFeatureDetector.shadowKeywordIn(allText)
-        val dynamaxFromOcr = VisualFeatureDetector.dynamaxKeywordIn(allText)
+        // 시각 판정용 480px 축소 픽셀 버퍼를 한 번만 만들어 재사용한다(속도·메모리 절약).
+        val smallFrame = extractSmallFrame(bitmap, 480)
+        val maxIcon = smallFrame != null &&
+            VisualFeatureDetector.detectMaxIcon(smallFrame.pixels, smallFrame.width, smallFrame.height)
+        val dynamaxFromOcr = maxIcon || VisualFeatureDetector.dynamaxKeywordIn(allText)
         val gigantamaxFromOcr = VisualFeatureDetector.gigantamaxKeywordIn(allText)
         val costumeFromOcr = VisualFeatureDetector.costumeKeywordIn(allText)
         val megaFromOcr = VisualFeatureDetector.megaEvolvedKeywordIn(allText)
 
-        // 시각 판정용 480px 축소 픽셀 버퍼를 한 번만 만들어 재사용한다(속도·메모리 절약).
-        val smallFrame = extractSmallFrame(bitmap, 480)
         val shadowVisual = if (smallFrame != null) {
             VisualFeatureDetector.detectShadow(smallFrame.pixels, smallFrame.width, smallFrame.height, shadowFromOcr)
         } else {
@@ -221,7 +242,7 @@ class IvAnalyzer : AutoCloseable {
         }.map { it.text }
         val catchYear = VisualFeatureDetector.parseCatchYear(allText, lineNames)
         val isOldCatch = EvaluatorSettings.current().isOldCatchYear(catchYear)
-        val meta = PokemonDatabase.findByNameRanked(
+        val nameMatch = PokemonDatabase.findByNameRanked(
             allLines = lineNames,
             nameBandLines = nameBandLines,
             fullText = allText,
@@ -238,6 +259,23 @@ class IvAnalyzer : AutoCloseable {
             if (isShadow) picked = PokemonDatabase.shadowFormOf(picked) ?: picked
             picked
         }
+        // 이름 칸은 별명일 수 있으므로 말풍선·사탕·수치까지 합쳐 종을 정한다.
+        val sizeReadings = ShowcaseCalculator.readSizes(allText)
+        val evidence = SpeciesInferer.Evidence(
+            lines = lineNames,
+            cps = cpCandidates,
+            maxHp = maxHp,
+            atk = if (bars.confident) bars.atk else null,
+            def = if (bars.confident) bars.def else null,
+            sta = if (bars.confident) bars.sta else null,
+            typeIds = typeIds,
+            sizes = sizeReadings,
+            formHint = formHint,
+            shadow = isShadow,
+            nameMatch = nameMatch
+        )
+        val inferred = SpeciesInferer.infer(evidence)
+        val meta = inferred?.meta
         val cpCandidate = CpReader.choose(
             candidates = cpCandidates,
             meta = meta,
@@ -246,9 +284,15 @@ class IvAnalyzer : AutoCloseable {
             sta = if (bars.confident) bars.sta else null,
             maxHp = maxHp
         )
-        val cp = cpCandidate?.value ?: firstCp
-        val cpLine = cpCandidate?.let { c ->
+        val cp = inferred?.cp ?: cpCandidate?.value ?: firstCp
+        val cpLine = cpCandidates.firstOrNull { it.value == cp }?.let { c ->
             allLines.firstOrNull { it.text in c.lineTexts && it.left != null && it.right != null }
+        }
+        val singleWindow = allLines.any { line ->
+            val l = line.left
+            val r = line.right
+            l != null && r != null && l < bitmap.width * 0.49f && r > bitmap.width * 0.51f &&
+                (line === cpLine || CpReader.isHpLine(line.text) || SpeciesInferer.isBubbleLine(line.text))
         }
         // 진단 그림에는 줄 전체가 'CP 숫자'뿐인 곳만 그대로 남긴다.
         val cpBox = allLines.firstNotNullOfOrNull { line ->
@@ -275,9 +319,14 @@ class IvAnalyzer : AutoCloseable {
         val isShiny = shinyFromOcr || shinyColor.detected
         val shinyFromColor = !shinyFromOcr && shinyColor.detected
         val hasBackground = backgroundFromOcr
-        val heightM = ShowcaseCalculator.parseHeight(allText)
-        val weightKg = ShowcaseCalculator.parseWeight(allText)
-        val sizeTag = ShowcaseCalculator.parseSizeTag(allText)
+        // 크기 배지는 키 바로 위에 있다. 아래쪽 "사탕XL"의 일부를 배지로 읽지 않도록 위치를 제한한다.
+        val readTag = ShowcaseCalculator.parseSizeTag(
+            allLines.filter { it.top != null && it.top < bitmap.height * 0.54f }.joinToString("\n") { it.text }
+        )
+        val size = ShowcaseCalculator.resolve(sizeReadings, meta, readTag)
+        val sizeTag = ShowcaseCalculator.sizeTagFor(readTag, size.heightM, size.heightEstimated, meta)
+        val heightM = size.heightM
+        val weightKg = size.weightKg
         val showcase = meta?.let {
             ShowcaseCalculator.calculate(heightM, weightKg, sizeTag, bars.atk, bars.def, bars.sta, it)
         }
@@ -305,6 +354,17 @@ class IvAnalyzer : AutoCloseable {
             pokemonName = meta?.displayName,
             meta = meta,
             cp = cp,
+            cpConfirmed = cp != null && when (
+                if (bars.confident && maxHp != null) CpReader.check(meta, bars.atk, bars.def, bars.sta, cp, maxHp)
+                else CpReader.Consistency.UNKNOWN
+            ) {
+                CpReader.Consistency.MATCH -> true
+                CpReader.Consistency.MISMATCH -> false
+                CpReader.Consistency.UNKNOWN -> cpCandidates.any { it.value == cp && it.strictPrefix }
+            },
+            evidence = evidence,
+            nameEstimated = inferred != null && !inferred.certain,
+            nameAlternatives = inferred?.alternatives.orEmpty(),
             atk = bars.atk,
             def = bars.def,
             sta = bars.sta,
@@ -354,10 +414,69 @@ class IvAnalyzer : AutoCloseable {
             heightM = heightM,
             weightKg = weightKg,
             sizeTag = sizeTag,
+            heightEstimated = size.heightEstimated,
+            singleWindow = singleWindow,
             formHint = formHint,
             showcase = showcase,
             visualNote = note
         )
+    }
+
+    /**
+     * [prior]에서 CP가 날개 등에 가려졌을 때 새 장면의 맨 위만 다시 읽는다.
+     * 그 사이 다른 포켓몬으로 넘겼을 수 있으므로, 종·IV·HP와 맞거나(막대를 읽은 경우)
+     * 최대 HP가 그대로일 때만 받아들인다.
+     */
+    fun rereadCp(fullBitmap: Bitmap, prior: Analysis): Analysis {
+        val evidence = prior.evidence ?: return prior
+        val pane = prior.detectedPaneRect
+        val bitmap = if (pane != null) cropPane(fullBitmap, pane) ?: return prior else fullBitmap
+        return try {
+            val seen = CpReader.candidates(
+                recognizeTopCpBand(bitmap).lines.map { line ->
+                    val center = if (line.left != null && line.right != null) (line.left + line.right) / 2f / bitmap.width else null
+                    CpReader.Line(line.text, line.top, line.source, center)
+                },
+                bitmap.height
+            )
+            if (seen.isEmpty()) return prior
+            if (evidence.atk != null && evidence.maxHp != null) {
+                val again = SpeciesInferer.infer(evidence.copy(cps = seen))
+                if (again?.cp != null && (prior.nameEstimated || prior.meta == null || again.meta.speciesId == prior.meta.speciesId)) {
+                    return if (again.meta.speciesId == prior.meta?.speciesId) {
+                        prior.copy(
+                            cp = again.cp, cpConfirmed = true,
+                            nameEstimated = !again.certain, nameAlternatives = again.alternatives
+                        )
+                    } else {
+                        // CP를 알고 나니 다른 종이 더 잘 맞으면 키·점수 등도 달라지므로 처음부터 다시 판정한다.
+                        analyze(bitmap).copy(detectedPaneRect = pane).takeIf { it.cpConfirmed && it.maxHp == prior.maxHp } ?: prior
+                    }
+                }
+                // 부분만 보인 숫자도 모아 두면 계산한 CP 중에서 고를 때 도움이 된다.
+                return prior.copy(evidence = evidence.copy(cps = (evidence.cps + seen).distinctBy { it.value to it.strictPrefix }))
+            }
+            val clear = seen.firstOrNull { it.strictPrefix } ?: return prior
+            val hp = CpReader.parseMaxHp(recognizeMiddleUpperBand(bitmap).lines.map { it.text })
+            if (hp != null && hp == prior.maxHp) prior.copy(cp = clear.value, cpConfirmed = true) else prior
+        } catch (_: Throwable) {
+            prior
+        } finally {
+            if (bitmap !== fullBitmap && !bitmap.isRecycled) bitmap.recycle()
+        }
+    }
+
+    /** 여러 장면에서도 CP를 못 읽었으면 종·IV·최대 HP로 계산한다. */
+    fun completeCp(result: Analysis): Analysis {
+        val e = result.evidence
+        if (result.cpConfirmed || result.nameEstimated || e?.atk == null || e.def == null || e.sta == null) return result
+        val possible = CpReader.possibleCps(result.meta, e.atk, e.def, e.sta, e.maxHp)
+        if (possible.isEmpty()) return result
+        val value = CpReader.complete(e.cps, possible)
+        if (value != null) return result.copy(cp = value, cpConfirmed = true, cpComputed = true)
+        // 또렷하게 읽은 숫자가 있으면 그대로 두고, 조각만 읽었으면 틀린 CP를 보여 주지 않는다.
+        val clear = e.cps.any { it.strictPrefix }
+        return result.copy(cp = if (clear) result.cp else null, cpOptions = possible.takeIf { it.size <= 4 }.orEmpty())
     }
 
     /**
@@ -385,7 +504,12 @@ class IvAnalyzer : AutoCloseable {
         }
 
         // 확실히 읽은 막대가 다른 모든 근거보다 우선한다(추정 막대가 먼저 잡힌 창에서 멈추지 않게).
+        // CP·HP·개체값·종이 서로 맞으면 창을 제대로 고른 것이다.
+        fun isConsistent(res: Analysis): Boolean = res.barsConfident && res.maxHp != null &&
+            CpReader.check(res.meta, res.atk, res.def, res.sta, res.cp, res.maxHp) == CpReader.Consistency.MATCH
+
         fun scoreOf(res: Analysis): Int = (if (res.barsConfident) 8 else 0) +
+            (if (isConsistent(res)) 6 else 0) +
             (if (res.barsDetected) 4 else 0) +
             (if (res.meta != null) 3 else 0) +
             (if (res.cp != null) 2 else 0) +
@@ -403,7 +527,7 @@ class IvAnalyzer : AutoCloseable {
             if (!ScreenRegionDetector.isOwnAppText(base.fullText)) {
                 val bars = base.measurements?.bars?.bounds
                 if (base.barsConfident && (base.meta != null || base.cp != null) &&
-                    (bars == null || ScreenRegionDetector.spansWholeScreen(
+                    (bars == null || base.singleWindow || ScreenRegionDetector.spansWholeScreen(
                         bars.left, bars.right, base.measurements.cpLeft, base.measurements.cpRight
                     ))
                 ) {
@@ -428,13 +552,23 @@ class IvAnalyzer : AutoCloseable {
             }
             if (ScreenRegionDetector.isOwnAppText(res.fullText)) continue
             val score = scoreOf(res)
-            if (res.barsConfident && (res.meta != null || res.cp != null) && score >= bestScore) {
+            if (res.barsConfident && res.meta != null && res.cp != null && score >= bestScore) {
                 return res
             }
             // 점수가 같으면 다른 창이 섞이지 않은 분할 결과를 전체 화면 결과보다 믿는다.
             if (score > bestScore || (score == bestScore && best?.detectedPaneRect == null)) {
                 bestScore = score
                 best = res
+            }
+        }
+        // 나눈 창에서 CP나 종을 못 읽었으면 전체 화면을 창으로 잘못 자른 것일 수 있다. 통째로 읽은 결과와 비교한다.
+        val split = best
+        if (panes.size >= 2 && (split == null || split.meta == null || split.cp == null || !split.barsConfident)) {
+            val whole = analyze(fullBitmap)
+            if (!ScreenRegionDetector.isOwnAppText(whole.fullText) &&
+                (split == null || (scoreOf(whole) > bestScore && (whole.singleWindow || isConsistent(whole))))
+            ) {
+                return whole
             }
         }
         return best ?: analyze(fullBitmap)
@@ -549,12 +683,19 @@ class IvAnalyzer : AutoCloseable {
         if (cp !in candidateCps) return null
 
         val nameRes = recognizeCropBand(bitmap, 0.30f, 0.58f, latinFirstOnly = false)
-        val meta = PokemonDatabase.findByNameRanked(
-            allLines = nameRes.lines.map { it.text },
-            nameBandLines = nameRes.lines.map { it.text },
+        val lines = nameRes.lines.map { it.text }
+        val nameMatch = PokemonDatabase.findByNameRanked(
+            allLines = lines,
+            nameBandLines = lines,
             fullText = nameRes.text,
             cp = cp
         ) ?: PokemonDatabase.findByName(nameRes.text)
+        // 별명을 다른 포켓몬으로 오해하면 저장된 개체를 못 찾는다. 이름이 그대로 보일 때만 종을 쓰고,
+        // 아니면 CP가 유일한 기록만 찾게 둔다.
+        val meta = nameMatch?.takeIf { m ->
+            val want = PokemonDatabase.normalizeName(m.baseKo)
+            lines.any { PokemonDatabase.normalizeName(it).startsWith(want) && !it.contains("의 ") }
+        }
         return QuickIdentity(cp = cp, meta = meta, ocrOk = cpRes.text.isNotBlank())
     }
 
@@ -731,6 +872,7 @@ class IvAnalyzer : AutoCloseable {
         var crop: Bitmap? = null
         var scaled: Bitmap? = null
         var contrast: Bitmap? = null
+        var local: Bitmap? = null
         return try {
             crop = Bitmap.createBitmap(bitmap, left, top, cropW, cropH)
             val desiredScale = if (w < 700) 2.2f else 1.8f
@@ -747,12 +889,12 @@ class IvAnalyzer : AutoCloseable {
                 crop
             }
 
-            fun runLatin(target: Bitmap, source: String): OcrResult {
+            fun runOcr(engine: TextRecognizer, target: Bitmap, source: String): OcrResult {
                 val sb = StringBuilder()
                 val outLines = ArrayList<OcrLine>()
                 try {
                     val img = InputImage.fromBitmap(target, 0)
-                    val res: Text = Tasks.await(recognizer.process(img), 4, TimeUnit.SECONDS)
+                    val res: Text = Tasks.await(engine.process(img), 4, TimeUnit.SECONDS)
                     if (res.text.isNotBlank()) {
                         sb.append(res.text).append('\n')
                         for (block in res.textBlocks) {
@@ -784,25 +926,40 @@ class IvAnalyzer : AutoCloseable {
                 return OcrResult(sb.toString(), outLines)
             }
 
-            val first = runLatin(work, "top")
+            val first = runOcr(recognizer, work, "top")
             if (!includeHighContrastRetry) return first
 
-            val hc = createHighContrastWhiteTextBitmap(work).also { contrast = it } ?: return first
-            val second = runLatin(hc, "contrast")
-            val mergedText = buildString {
-                if (first.text.isNotBlank()) append(first.text).append('\n')
-                if (second.text.isNotBlank()) append(second.text)
+            val results = arrayListOf(first)
+            createHighContrastWhiteTextBitmap(work)?.let { hc ->
+                contrast = hc
+                results.add(runOcr(recognizer, hc, "contrast"))
             }
-            val mergedLines = ArrayList<OcrLine>(second.lines.size + first.lines.size).apply {
-                addAll(first.lines)
-                addAll(second.lines)
+            // 두 번의 읽기가 같은 CP로 모이지 않으면 다른 방법으로 더 읽어 본다.
+            fun agreed(): Boolean = CpReader.candidates(
+                results.flatMap { it.lines }.map { CpReader.Line(it.text, it.top, it.source) }, h
+            ).any { it.strictPrefix && it.sources.size >= 2 }
+            if (!agreed()) {
+                koreanRecognizer?.takeIf { it !== recognizer }?.let { results.add(runOcr(it, work, "korean")) }
             }
-            OcrResult(mergedText, mergedLines)
+            if (!agreed()) {
+                createLocalContrastBitmap(work)?.let { lc ->
+                    local = lc
+                    results.add(runOcr(recognizer, lc, "local"))
+                }
+            }
+            OcrResult(
+                results.map { it.text }.filter { it.isNotBlank() }.joinToString("\n"),
+                results.flatMap { it.lines }
+            )
         } catch (_: Throwable) {
             OcrResult("", emptyList())
         } finally {
             try {
                 if (contrast != null && !contrast!!.isRecycled) contrast!!.recycle()
+            } catch (_: Throwable) {
+            }
+            try {
+                if (local != null && !local!!.isRecycled) local!!.recycle()
             } catch (_: Throwable) {
             }
             try {
@@ -814,6 +971,16 @@ class IvAnalyzer : AutoCloseable {
             } catch (_: Throwable) {
             }
         }
+    }
+
+    private fun createLocalContrastBitmap(src: Bitmap): Bitmap? = try {
+        val px = IntArray(src.width * src.height)
+        src.getPixels(px, 0, src.width, 0, 0, src.width, src.height)
+        Bitmap.createBitmap(
+            CpReader.localContrastText(px, src.width, src.height), src.width, src.height, Bitmap.Config.ARGB_8888
+        )
+    } catch (_: Throwable) {
+        null
     }
 
     /** 밝은 흰색 글자(CP)를 검은색으로, 배경 하늘을 흰색으로 이진화해 OCR 대비를 높인다. */

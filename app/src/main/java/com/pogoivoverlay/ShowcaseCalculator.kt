@@ -1,6 +1,7 @@
 package com.pogoivoverlay
 
 import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
@@ -137,26 +138,134 @@ object ShowcaseCalculator {
 
     // ------------------------------------------------------------ OCR parsing
 
-    /** "0.85m", "0.85 m", "085m", "0.85미터" 같은 표기를 미터로 읽는다. */
-    private val heightRegex = Regex(
-        """(\d{1,2}(?:[.,]\d{1,2})?)\s*(?:m|M|미터)(?![a-zA-Z])"""
-    )
+    /**
+     * 게임은 소수점 둘째 자리까지 적되 끝의 0은 지운다("98.63kg", "1.29m", "2.1m", "0.6m").
+     * 소수점이 안 읽힌 숫자("129m", "09m")는 여러 뜻이 될 수 있어 따로 모았다가 종 기준값과 비교한다.
+     */
+    private const val HEIGHT_UNIT = """\s*(?:m|M|rn|미터)(?![a-zA-Z])"""
+    private const val WEIGHT_UNIT = """\s*(?:[kK][gG9q]|킬로그램|킬로)"""
+    private val heightRegex = Regex("""(?<![\d.,])(\d{1,2}[.,]\d{1,2})$HEIGHT_UNIT""")
+    private val heightNoDotRegex = Regex("""(?<![\d.,])(\d{1,4})$HEIGHT_UNIT""")
     private val heightPlainRegex = Regex("""^(\d{1,2}[.,]\d{1,2})$""")
+    private val weightRegex = Regex("""(?<![\d.,])((?:\d,\d{3}|\d{1,4})[.,]\d{1,2})$WEIGHT_UNIT""")
+    private val weightNoDotRegex = Regex("""(?<![\d.,])(\d{1,6})$WEIGHT_UNIT""")
+    /** "2.lm", "l.66m"처럼 숫자 1을 글자로 읽은 곳. */
+    private val letterOneRegex = Regex("""(?<=\d[.,])[lI|]|(?<=\d[.,]\d)[lI|]|(?<![A-Za-z가-힣])[lI|](?=[.,]\d)""")
 
-    /** "12.34kg", "12.34 kg", "12,34KG" 같은 표기를 kg으로 읽는다. */
-    private val weightRegex = Regex(
-        """(\d{1,4}(?:[.,]\d{1,2})?)\s*(?:kg|KG|Kg|킬로그램|킬로)"""
-    )
-
-    private val sizeTagRegex = Regex("""(?<![A-Za-z])(XXS|XXL|XS|XL)(?![A-Za-z])""")
+    // "사탕XL"의 XL은 크기 배지가 아니다.
+    private val sizeTagRegex = Regex("""(?<![A-Za-z가-힣])(XXS|XXL|XS|XL)(?![A-Za-z])""")
 
     fun parseHeight(text: String?): Double? {
         if (text.isNullOrBlank()) return null
-        for (m in heightRegex.findAll(text)) {
-            val v = toDouble(m.groupValues[1]) ?: continue
-            if (v in 0.1..20.0) return v
+        return readSizes(text).heights.firstOrNull()
+    }
+
+    /** 화면에서 읽은 키·몸무게 후보. 같은 값이 여러 번 읽혔으면 많이 읽힌 순서다. */
+    data class SizeReadings(
+        val heights: List<Double> = emptyList(),
+        val weights: List<Double> = emptyList(),
+        /** 소수점 없이 읽힌 숫자("129m" → "129"). 소수점이 빠졌거나 앞이 가려졌을 수 있다. */
+        val rawHeights: List<String> = emptyList(),
+        val rawWeights: List<String> = emptyList()
+    )
+
+    fun readSizes(raw: String?): SizeReadings {
+        if (raw.isNullOrBlank()) return SizeReadings()
+        val text = letterOneRegex.replace(raw, "1")
+        fun ranked(values: List<Double>, range: ClosedFloatingPointRange<Double>): List<Double> =
+            values.filter { it in range }.groupingBy { it }.eachCount().entries
+                .sortedByDescending { it.value }.map { it.key }
+        fun digits(regex: Regex): List<String> =
+            regex.findAll(text).map { it.groupValues[1] }.toList().groupingBy { it }.eachCount().entries
+                .sortedByDescending { it.value }.map { it.key }
+        return SizeReadings(
+            heights = ranked(heightRegex.findAll(text).mapNotNull { toDouble(it.groupValues[1]) }.toList(), 0.1..25.0),
+            weights = ranked(weightRegex.findAll(text).mapNotNull { toDouble(it.groupValues[1]) }.toList(), 0.05..2500.0),
+            rawHeights = digits(heightNoDotRegex),
+            rawWeights = digits(weightNoDotRegex)
+        )
+    }
+
+    data class ResolvedSize(val heightM: Double?, val weightKg: Double?, /** 가려진 앞자리를 종 기준값으로 채웠는지. */ val heightEstimated: Boolean)
+
+    /** 게임에서 나올 수 있는 키 배율(XXS~XXL)보다 조금 넓은 범위. */
+    private val heightRatio = 0.4..2.1
+
+    /** 종 기준값에 비춰 말이 되는 키·몸무게를 고르고, 가려진 키의 앞자리는 확실할 때만 채운다. */
+    fun resolve(readings: SizeReadings, meta: PokemonMeta?, sizeTag: String?): ResolvedSize {
+        if (meta == null || meta.baseHeightM <= 0.0 || meta.baseWeightKg <= 0.0) {
+            return ResolvedSize(readings.heights.firstOrNull(), readings.weights.firstOrNull(), false)
         }
-        return null
+        val readHeight = readings.heights.firstOrNull { it / meta.baseHeightM in heightRatio }
+        val weight = readings.weights.firstOrNull { it / meta.baseWeightKg in 0.05..5.5 }
+            ?: readings.rawWeights.firstNotNullOfOrNull { restoreWeight(it, meta, readHeight) }
+        if (readHeight != null) return ResolvedSize(readHeight, weight, false)
+
+        val expected = when (normalizeTag(sizeTag)) {
+            TAG_XXL -> 1.65
+            TAG_XL -> 1.35
+            TAG_XS -> 0.65
+            TAG_XXS -> 0.48
+            else -> 1.0
+        }
+        /** 값이 작을수록 그럴듯하다(로그 우도의 부호를 바꾼 값). */
+        fun cost(h: Double): Double {
+            val r = h / meta.baseHeightM
+            val a = (r - expected) / 0.16
+            // 게임의 몸무게 배율은 대략 (키 배율)^2에 ±0.15 정도의 차이가 더해진다.
+            val b = if (weight != null) (weight / meta.baseWeightKg - r * r) / 0.25 else 0.0
+            return (a * a + b * b) / 2
+        }
+        for (raw in readings.rawHeights) {
+            val n = raw.toInt()
+            // 숫자 그대로("2m"), 소수점이 빠진 값("21m" = 2.1m), 앞자리가 가려진 값("09m" = ?.09m).
+            val hiddenFront = when (raw.length) {
+                1 -> n / 10.0
+                2 -> n / 100.0
+                else -> null
+            }
+            val options = (
+                listOfNotNull(n.toDouble().takeIf { !raw.startsWith("0") }, n / 10.0, (n / 100.0).takeIf { raw.length >= 3 }) +
+                    (if (hiddenFront != null) (1..24).map { it + hiddenFront } else emptyList())
+                ).map { Math.round(it * 100) / 100.0 }.distinct()
+                .filter { it / meta.baseHeightM in heightRatio }.sortedBy { cost(it) }
+            val best = options.firstOrNull() ?: continue
+            // 둘 이상이 그럴듯하면 점수를 틀리게 보여 주느니 비워 둔다.
+            val clear = options.size == 1 || cost(options[1]) - cost(best) >= 3.0
+            if (clear && cost(best) <= 6.0) return ResolvedSize(best, weight, true)
+        }
+        return ResolvedSize(null, weight, false)
+    }
+
+    /** 소수점 없이 읽힌 몸무게. 세 자리 이상일 때만 소수점을 되살리고, 짧으면 읽힌 그대로일 때만 쓴다. */
+    private fun restoreWeight(raw: String, meta: PokemonMeta, heightM: Double?): Double? {
+        val n = raw.toInt()
+        val r = (heightM ?: meta.baseHeightM) / meta.baseHeightM
+        val options = if (raw.length >= 3) listOf(n.toDouble(), n / 10.0, n / 100.0) else listOf(n.toDouble())
+        return options.filter { abs(it / meta.baseWeightKg - r * r) <= 0.75 }
+            .minByOrNull { abs(it / meta.baseWeightKg - r * r) }
+    }
+
+    /**
+     * 크기 배지. 키를 확실히 읽었으면 키 배율로 확인하고, 배지를 못 읽었으면 배율로 정한다.
+     * (XXL 1.5배 이상, XL 1.25배 이상, XS 0.75배 이하, XXS 0.5배 이하. 경계 근처는 정하지 않는다.)
+     */
+    fun sizeTagFor(readTag: String?, heightM: Double?, heightEstimated: Boolean, meta: PokemonMeta?): String? {
+        val tag = normalizeTag(readTag)
+        // 호박 계열(호바귀·펌킨인)은 크기별로 기준 키가 달라 배율로 판단할 수 없다.
+        if (heightM == null || heightEstimated || meta == null || meta.baseHeightM <= 0.0 || meta.dex in 710..711) return tag
+        val r = heightM / meta.baseHeightM
+        // 키를 소수 둘째 자리까지만 알려 주므로 작은 포켓몬은 배율이 조금 흔들린다.
+        val slack = 0.02 + 0.005 / meta.baseHeightM
+        fun possible(t: String?) = when (t) {
+            TAG_XXL -> r >= 1.5 - slack
+            TAG_XL -> r in (1.25 - slack)..(1.5 + slack)
+            TAG_XS -> r in (0.5 - slack)..(0.75 + slack)
+            TAG_XXS -> r <= 0.5 + slack
+            else -> r in (0.75 - slack)..(1.25 + slack)
+        }
+        if (tag != null && possible(tag)) return tag
+        return listOf(TAG_XXL, TAG_XL, null, TAG_XS, TAG_XXS).filter { possible(it) }.singleOrNull()
     }
 
     /** 단위가 잘린 OCR("0.85")도 높이로 인정한다(줄 전체가 숫자일 때만). */
@@ -169,11 +278,7 @@ object ShowcaseCalculator {
 
     fun parseWeight(text: String?): Double? {
         if (text.isNullOrBlank()) return null
-        for (m in weightRegex.findAll(text)) {
-            val v = toDouble(m.groupValues[1]) ?: continue
-            if (v in 0.1..999.9) return v
-        }
-        return null
+        return readSizes(text).weights.firstOrNull()
     }
 
     fun parseSizeTag(text: String?): String? {
@@ -205,6 +310,10 @@ object ShowcaseCalculator {
         )
     }
 
-    private fun toDouble(raw: String): Double? =
-        raw.replace(',', '.').toDoubleOrNull()
+    /** 마지막 구분 기호가 소수점이고, 그 앞의 쉼표는 천 단위 구분이다. */
+    private fun toDouble(raw: String): Double? {
+        val dot = raw.indexOfLast { it == '.' || it == ',' }
+        if (dot < 0) return raw.toDoubleOrNull()
+        return (raw.take(dot).filter { it.isDigit() } + "." + raw.drop(dot + 1)).toDoubleOrNull()
+    }
 }

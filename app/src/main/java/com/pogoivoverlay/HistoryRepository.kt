@@ -73,6 +73,8 @@ data class HistoryEntry(
     val ivVerified: Boolean? = null,
     /** 그림자/맥스 여부를 화면만으로 정하지 못해 사용자의 선택이 필요한 기록인지. */
     val formUncertain: Boolean = false,
+    /** 화면의 이름이 별명이라 종을 '예상'으로만 정한 기록인지. */
+    val nameEstimated: Boolean = false,
     /** 사용자가 고치기 전 자동 인식 원본(재스캔 때 같은 오독을 알아보는 지문). */
     val rawSpeciesId: String? = null,
     val rawCp: Int? = null,
@@ -88,7 +90,7 @@ data class HistoryEntry(
      * (manuallyEdited는 태그만 고쳐도 켜지므로 IV를 확인했다는 근거가 되지 못한다.)
      */
     val needsCheck: Boolean
-        get() = formUncertain || ivVerified == false || (ivVerified == null && ivTotal == 0)
+        get() = formUncertain || nameEstimated || ivVerified == false || (ivVerified == null && ivTotal == 0)
     val ivPercentText: String get() = String.format(Locale.US, "%.1f%%", ivPercent)
 
     /** 목록에 붙일 배지(예: "알로라 · 🔥 거다이 · ✨ 이로치 · 🖼️ 배경 · 🏆 964점"). */
@@ -195,6 +197,7 @@ object HistoryRepository {
                 // 값이 같으므로 한쪽에서라도 확인된 사실은 유지한다.
                 ivVerified = if (entry.ivVerified == true) true else existing.ivVerified,
                 formUncertain = entry.formUncertain && !isFormProven(existing),
+                nameEstimated = entry.nameEstimated && existing.nameEstimated,
                 rawSpeciesId = if (existing.rawCp != null) existing.rawSpeciesId else entry.rawSpeciesId,
                 rawCp = existing.rawCp ?: entry.rawCp,
                 rawAtk = if (existing.rawCp != null) existing.rawAtk else entry.rawAtk,
@@ -221,6 +224,8 @@ object HistoryRepository {
                     // 미확정으로 남겨 둔 값이 이번에 확실히 읽혔으면 확인된 것으로 본다.
                     ivVerified = if (sameIv && entry.ivVerified == true) true else existing.ivVerified,
                     formUncertain = existing.formUncertain || (entry.formUncertain && !isFormProven(existing)),
+                    nameEstimated = existing.nameEstimated &&
+                        (entry.nameEstimated || entry.speciesId != existing.speciesId),
                     manuallyEdited = true
                 )
                 entries.removeAt(editedIdx)
@@ -268,7 +273,8 @@ object HistoryRepository {
             edited.isPurified != original.isPurified
         return edited.copy(
             ivVerified = if (confirmed || ivChanged || !original.needsCheck) true else original.ivVerified,
-            formUncertain = original.formUncertain && !confirmed && !formChanged
+            formUncertain = original.formUncertain && !confirmed && !formChanged,
+            nameEstimated = original.nameEstimated && !confirmed && edited.speciesId == original.speciesId
         )
     }
 
@@ -514,6 +520,7 @@ object HistoryRepository {
             o.put("verdictHeadline", e.verdictHeadline ?: JSONObject.NULL)
             o.put("ivVerified", e.ivVerified ?: JSONObject.NULL)
             o.put("formUncertain", e.formUncertain)
+            o.put("nameEstimated", e.nameEstimated)
             o.put("rawSpeciesId", e.rawSpeciesId ?: JSONObject.NULL)
             o.put("rawCp", e.rawCp ?: JSONObject.NULL)
             o.put("rawAtk", e.rawAtk ?: JSONObject.NULL)
@@ -581,6 +588,7 @@ object HistoryRepository {
                         verdictHeadline = o.stringOrNull("verdictHeadline"),
                         ivVerified = if (!o.has("ivVerified") || o.isNull("ivVerified")) null else o.optBoolean("ivVerified"),
                         formUncertain = o.optBoolean("formUncertain", false),
+                        nameEstimated = o.optBoolean("nameEstimated", false),
                         rawSpeciesId = o.stringOrNull("rawSpeciesId"),
                         rawCp = o.intOrNull("rawCp"),
                         rawAtk = o.intOrNull("rawAtk"),

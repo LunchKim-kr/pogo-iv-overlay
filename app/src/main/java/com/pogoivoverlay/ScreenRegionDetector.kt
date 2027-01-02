@@ -114,7 +114,17 @@ object ScreenRegionDetector {
             if (maxOf(r, g, b) <= 48) darkCount++
         }
         if (actual == 0) return 0
-        if (darkCount >= actual * 0.85) return 2
+        // 실제 분할선은 화면(창) 끝에서 끝까지 이어진다. 포켓몬 GO의 흰 카드는 양옆에 배경이 남으므로,
+        // 끝부분 색이 다르면 카드 안의 빈 줄이지 분할선이 아니다.
+        val edgeColors = intArrayOf(
+            startPos + len / 200,
+            startPos + len / 70,
+            endPos - 1 - len / 70,
+            endPos - 1 - len / 200
+        ).map { pos -> if (vertical) pixels[pos * stride + fixedCoord] else pixels[fixedCoord * stride + pos] }
+        if (darkCount >= actual * 0.85) {
+            return if (edgeColors.all { maxOf(red(it), green(it), blue(it)) <= 60 }) 2 else 0
+        }
 
         // 밝은/회색 단색 분할선(One UI 라이트 모드 등)도 감지: 중앙값 색상 기준 편차 ≤ 18이 92% 이상
         val sr = rs.copyOf(actual).also { it.sort() }
@@ -123,6 +133,7 @@ object ScreenRegionDetector {
         val mr = sr[actual / 2]
         val mg = sg[actual / 2]
         val mb = sb[actual / 2]
+        if (edgeColors.any { abs(red(it) - mr) > 18 || abs(green(it) - mg) > 18 || abs(blue(it) - mb) > 18 }) return 0
         for (i in 0 until actual) {
             if (abs(rs[i] - mr) <= 18 && abs(gs[i] - mg) <= 18 && abs(bs[i] - mb) <= 18) {
                 refCount++

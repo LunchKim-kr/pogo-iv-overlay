@@ -4,7 +4,7 @@
 > 코드·데이터·릴리스 규칙을 실제 저장소 내용과 1:1로 대조해 정리한 인수인계 문서입니다.
 >
 > - 기준 커밋: `2136177` (`fix: v3.2.0 CI 단위 테스트 수정`, 2026-12-30)
-> - 기준 버전: **v3.4.0 / versionCode 11**
+> - 기준 버전: **v3.5.0 / versionCode 12**
 > - 저장소: <https://github.com/LunchKim-kr/pogo-iv-overlay> (Public, 기본 브랜치 `main`)
 > - 주요 이력:
 >   - `c6f9b26` — v2.2.2 (포켓몬 대표색 비교 기반 이로치 자동 인식)
@@ -13,6 +13,7 @@
 >   - `0ec3554` / `2136177` — v3.2.0 (갤럭시 폴드 2·3분할 자동 감지/수동 영역 지정, 반짝반짝 인식·모래 50% 할인, 20년 이전 포획 인식·보호, 보관함 저장순 정렬)
 >   - **v3.3.0** (그림자·다이맥스 상호배타 분리·사용자 수정 자동 보존, 의상 포켓몬 인식/보호, 파이리·리자드 등 진화체 인식 개선, 분할화면 CP 2.2x 업스케일·고대비 OCR 강화, 메가진화 보유 개체 분류 및 메가 폼 칩)
 >   - **v3.4.0** (막대 신뢰도와 확인 전 저장 보류, 그림자/맥스 불확실 상태, CP 후보 비교·일치 확인, CP/기록 직접 수정, 진단 파일 공유)
+>   - **v3.5.0** (전체 화면 분할 오탐 수정, 별명과 무관한 종 추정 `SpeciesInferer`, CP·HP·키·몸무게 오독 복구)
 >
 > 이 문서를 고칠 때는 **반드시 코드를 먼저 읽고** 문서를 맞추세요. 문서와 코드가 어긋나면 코드가 진실입니다.
 
@@ -30,7 +31,7 @@ ML Kit OCR + 픽셀 분석으로 읽고, **개체값(IV)**·리그별 순위·�
 | --- | --- |
 | 앱 이름 | `포고 개체값 도우미` (`res/values/strings.xml` → `app_name`) |
 | 패키지 / namespace / applicationId | `com.pogoivoverlay` |
-| 현재 버전 | `versionName = "3.4.0"`, `versionCode = 11` (`app/build.gradle.kts`, 루트 `version.json`) |
+| 현재 버전 | `versionName = "3.5.0"`, `versionCode = 12` (`app/build.gradle.kts`, 루트 `version.json`) |
 | SDK | `minSdk 26`, `targetSdk 34`, `compileSdk 34` |
 | 언어/툴체인 | Kotlin 1.9.24, AGP 8.5.2, Gradle 8.7, JDK 17 |
 | 화면 구성 | Material `TabLayout` 3탭 — `홈` / `보관함 · 비교` / `설정` |
@@ -40,7 +41,7 @@ ML Kit OCR + 픽셀 분석으로 읽고, **개체값(IV)**·리그별 순위·�
 | 도감 데이터 | `assets/pokemon_db.json` — **1,754종/폼**, 도감번호 1~1025 |
 | 기본 랭킹 데이터 | `assets/rankings_default.json` — 슈퍼 1,157 / 하이퍼 853 / 마스터 410종 (`updated: 2026-12-16`) |
 | 레거시 데이터 | `LegacyMoveDatabase.kt` — **71종** 특전기술·진화 보류 안내 내장 |
-| 단위 테스트 | **164개** (`app/src/test/java/com/pogoivoverlay/`) |
+| 단위 테스트 | **181개** (`app/src/test/java/com/pogoivoverlay/`) |
 
 ### 1.2 핵심 기능 목록
 
@@ -85,8 +86,8 @@ ML Kit OCR + 픽셀 분석으로 읽고, **개체값(IV)**·리그별 순위·�
 
 ```json
 {
-  "versionCode": 11,
-  "versionName": "3.4.0",
+  "versionCode": 12,
+  "versionName": "3.5.0",
   "apkUrl": "https://github.com/LunchKim-kr/pogo-iv-overlay/releases/download/latest-build/app-debug.apk",
   "notes": "v3.4.0: 막대를 확실히 읽지 못하면 자동 저장하지 않고 확인 요청(박사행·일괄 삭제에서도 제외), 어둡거나 노란 화면의 막대 인식 보강, 그림자·다이맥스가 애매하면 카드에서 선택, CP 직접 수정과 보관함 기록 수정, 고친 CP·개체값을 재스캔 때 그대로 복원, 박사행 검색어를 종별로 분리, 펼친 폴드 분할화면 분석 개선, 진단 파일 공유 추가"
 }
@@ -409,6 +410,21 @@ JSON **배열**, 원소 **1,754개**. 모든 원소가 아래 키를 전부 갖�
   스캔한 종이 항상 첫 번째.
 - `search(query, limit=60/80)` — 이름 선택 창용. 빈 검색어면 기본 폼을 도감번호 순으로.
 
+#### 별명과 무관한 종 추정 — `SpeciesInferer` (v3.5.0)
+- 이름 칸은 별명일 수 있어 **단독으로 믿지 않는다.** 말풍선(`이 메가자리(을)를 …`) > 사탕/메가 에너지(진화 계열, 일부 가려져도 됨) >
+  CP+최대 HP+IV 일치 > 타입·키·몸무게를 점수로 더한다.
+- `certain == false`면 카드에 `(예상)`을 붙이고 기록은 `nameEstimated = true` → `needsCheck`라서 박사행·일괄 삭제에서 빠진다.
+- 조사 화면에서는 팀 리더가 키를, 별 메달이 몸무게를 자주 가린다. `ShowcaseCalculator.resolve()`가 확실할 때만 키 앞자리를 채우고,
+  `OverlayService.withDetailSize()`는 CP·최대 HP가 같은 직전 상세 화면 스캔의 값을 이어받는다.
+- **가려진 CP**: 리자몽처럼 날갯짓이 CP를 가리면 `OverlayService.recoverHiddenCp()`가 3초 동안 새 장면의 CP만 다시 읽고,
+  끝내 안 보이면 `CpReader.possibleCps()`/`complete()`로 계산해 `(계산)`으로 표시한다. 후보가 여럿이면 카드에서 고르게 한다.
+  'CP'까지 또렷하게 읽은 숫자가 계산값과 다르면 덮어쓰지 않는다.
+- **키·몸무게 표기**: 게임은 끝의 0을 지운다(`2.1m`, `0.6m`). 두 자리 고정으로 가정하지 말 것. `사탕XL`은 크기 배지가 아니다.
+- **다이맥스**: 글자가 팀 리더에 가려져 `다이맥`까지만 보이므로 `VisualFeatureDetector.detectMaxIcon()`의 분홍 아이콘을 함께 본다.
+  이것이 없으면 보라색 하늘 때문에 그림자로 오판한다(실제 파이리 CP 410 화면).
+- **분할선 오탐 주의**: `ScreenRegionDetector`는 창 끝까지 같은 색인 줄만 분할선으로 본다. 이 조건을 빼면 조사 화면의 흰 카드 빈 줄이
+  분할선이 되어 CP·이름·막대가 서로 다른 창으로 흩어진다(v3.4.0까지의 오류).
+
 ### 5.5 시각 특징 판정 (`VisualFeatureDetector`)
 
 **모두 휴리스틱이며, 임계값은 실기기 스크린샷을 보고 조정된 값입니다.** 좌표는 화면 비율(%)입니다.
@@ -653,13 +669,13 @@ v2.2.2 커밋 `c6f9b26`의 CI(run `49965556687`)와 이 문서를 추가한 커�
 
 ## 10. 인수인계 요약 (TL;DR)
 
-- **앱**: `com.pogoivoverlay`, **v3.4.0(code 11)**, Kotlin/AGP 8.5.2/Gradle 8.7/JDK 17, minSdk 26/target 34.
+- **앱**: `com.pogoivoverlay`, **v3.5.0(code 12)**, Kotlin/AGP 8.5.2/Gradle 8.7/JDK 17, minSdk 26/target 34.
 - **구조**: `MainActivity`(3탭: 홈/보관함·비교/설정) + `OverlayService`(캡처·FAB 즉시 복구·루트 드래그 카드·자동 인식 배너) + `IvAnalyzer`(전체/경량 상단 OCR)
   + 순수 로직(`VisualFeatureDetector`, `BarDetector`, `IvRankCalculator`, `ShowcaseCalculator`, `LegacyMoveDatabase`, `PowerUpCalculator`, `PokemonComparator`, `EvaluatorSettings`, `HistoryRepository`, `RankingUpdater`, `AppUpdater` 순수 부분)
   + `PokemonEvaluator.kt`(`PokemonDatabase` 포함).
 - **데이터**: `assets/pokemon_db.json`(1,754종/폼), `assets/rankings_default.json`(PvPoke 3리그), `LegacyMoveDatabase.kt`(71종).
 - **릴리스**: 고정 키 `app/pogo-shared.keystore` 유지, **`versionCode`·`versionName`을 `app/build.gradle.kts`와
   루트 `version.json` 두 곳에 함께** 올리고 `main` 푸시 → CI가 테스트·APK·Release `latest-build` 갱신.
-- **검증**: `./gradlew testDebugUnitTest` (164개), CI 그린 확인.
+- **검증**: `./gradlew testDebugUnitTest` (181개), CI 그린 확인.
 - **주의**: 모든 인식은 휴리스틱이며, 사용자가 카드에서 `−/+`·이름 변경·폼/특수 5종 칩·쇼케이스 입력으로
   **직접 정정**할 수 있게 설계되어 있습니다. 새 기능도 이 "자동 + 1탭 정정" 패턴을 유지하세요.

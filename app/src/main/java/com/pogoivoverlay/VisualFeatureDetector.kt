@@ -575,7 +575,8 @@ object VisualFeatureDetector {
 
     private val gigantamaxKeywords = listOf("거다이맥스", "gigantamax", "g-max", "gmax")
     private val dynamaxKeywords = listOf(
-        "다이맥스", "dynamax", "d-max", "dmax",
+        // 조사 화면에서는 뒤쪽 글자가 팀 리더에 가려져 "다이맥"까지만 보이기도 한다.
+        "다이맥", "dynamax", "d-max", "dmax",
         "맥스기술", "맥스 기술", "맥스배틀", "맥스파티클", "max move", "maxmove"
     )
 
@@ -601,6 +602,40 @@ object VisualFeatureDetector {
         val fromVisual: Boolean,
         val magentaSkyFraction: Double
     )
+
+    /**
+     * 카드의 '다이맥스' 줄 왼쪽에 있는 분홍색 원형 아이콘이 보이는지.
+     * 보라색 하늘은 그림자와 비슷하고 글자는 팀 리더에 가려지므로, 가려지지 않는 이 아이콘이 가장 확실하다.
+     */
+    fun detectMaxIcon(pixels: IntArray, width: Int, height: Int): Boolean {
+        if (width < 120 || height < 200 || pixels.size < width * height) return false
+        var hits = 0
+        var left = width
+        var right = -1
+        var top = height
+        var bottom = -1
+        // 타입 아이콘(가운데 쪽)과 겹치지 않도록 왼쪽 절반의 좁은 구역만 본다.
+        for (y in (height * 0.42).toInt() until (height * 0.72).toInt()) {
+            for (x in (width * 0.24).toInt() until (width * 0.425).toInt()) {
+                val p = pixels[y * width + x]
+                val r = (p shr 16) and 0xFF
+                val g = (p shr 8) and 0xFF
+                val b = p and 0xFF
+                if (r < 170 || g > 140 || b !in 70..170 || r - g < 70 || b < g - 10) continue
+                hits++
+                left = minOf(left, x)
+                right = maxOf(right, x)
+                top = minOf(top, y)
+                bottom = maxOf(bottom, y)
+            }
+        }
+        if (hits == 0) return false
+        val w = right - left + 1
+        val h = bottom - top + 1
+        val size = width * 0.0925
+        return w >= size * 0.8 && w <= size * 1.25 && h >= size * 0.8 && h <= size * 1.25 &&
+            hits >= w * h * 0.3 && hits <= w * h * 0.8
+    }
 
     /** 다이맥스/거다이맥스 판정: OCR 우선 + 상단 핫핑크·마젠타 맥스 배경 감지. */
     fun detectMaxForm(

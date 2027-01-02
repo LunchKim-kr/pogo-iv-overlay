@@ -126,6 +126,14 @@ class OverlayService : Service() {
     private var curForceNew = false
     private var curIvVerified = false
     private var curFormUncertain = false
+    /** 별명 때문에 종을 '예상'으로만 정한 상태인지. */
+    private var curNameEstimated = false
+    private var curHeightEstimated = false
+    /** CP가 가려져 계산으로 채운 상태인지. */
+    private var curCpComputed = false
+    /** 조사를 누르기 전 화면에서 읽은 키·몸무게. 조사 화면에서는 팀 리더에 자주 가려진다. */
+    private var lastDetail: IvAnalyzer.Analysis? = null
+    private var lastDetailAt = 0L
     private var curMaxHp: Int? = null
     private var cpBinding: ViewCpInputBinding? = null
     private var curMergedIntoExisting = false
@@ -1004,6 +1012,7 @@ class OverlayService : Service() {
 
     private fun onSpeciesPicked(meta: PokemonMeta) {
         curMeta = meta
+        curNameEstimated = false
         if (meta.shadow || meta.isMegaOrPrimal) curFormUncertain = false
         if (meta.shadow) {
             curIsPurified = false
@@ -1086,8 +1095,13 @@ class OverlayService : Service() {
             return
         }
         closeCpInput()
+        applyCp(value)
+    }
+
+    private fun applyCp(value: Int) {
         if (value == curCp) return
         curCp = value
+        curCpComputed = false
         curManuallyEdited = true
         val eval = updateCardUi()
         updateCurrentHistory(eval)
@@ -1169,6 +1183,7 @@ class OverlayService : Service() {
             curHeightM = parseInputNumber(binding.etShowcaseHeight.text?.toString())
             curWeightKg = parseInputNumber(binding.etShowcaseWeight.text?.toString())
             curSizeTag = pendingSizeTag
+            curHeightEstimated = false
             curManuallyEdited = true
             closeShowcaseInput()
             val eval = updateCardUi()
@@ -1665,7 +1680,7 @@ class OverlayService : Service() {
 
         val fabCenterX = fabParams?.let { it.x + dp(30) }
         val fabCenterY = fabParams?.let { it.y + dp(30) }
-        val analysis: IvAnalyzer.Analysis? = try {
+        val first: IvAnalyzer.Analysis? = try {
             analyzer?.analyzeWithSplitSupport(
                 fullBitmap = bitmap,
                 customRect = loadCustomScanRect(),
@@ -1678,6 +1693,7 @@ class OverlayService : Service() {
         if (!bitmap.isRecycled) {
             bitmap.recycle()
         }
+        val analysis = first?.let { recoverHiddenCp(reader, it, generation) }
 
         mainHandler.post {
             if (destroyed || generation != captureGeneration) return@post
@@ -1691,6 +1707,38 @@ class OverlayService : Service() {
                 showResult(analysis)
             }
         }
+    }
+
+    /**
+     * 날갯짓 등으로 CP가 가려졌으면 잠깐 동안 새 장면을 받아 CP만 다시 읽고, 끝내 안 보이면 계산한다.
+     * 캡처 스레드에서 실행된다.
+     */
+    private fun recoverHiddenCp(reader: ImageReader, first: IvAnalyzer.Analysis, generation: Int): IvAnalyzer.Analysis {
+        val engine = analyzer ?: return first
+        // 최대 HP도 못 읽었다면 포켓몬 화면이 아니거나 비교할 근거가 없다.
+        if (first.cpConfirmed || first.maxHp == null) return first
+        var result = first
+        val until = android.os.SystemClock.elapsedRealtime() + CP_RETRY_MS
+        try {
+            while (!result.cpConfirmed && android.os.SystemClock.elapsedRealtime() < until) {
+                if (destroyed || !pendingCapture.get() || generation != captureGeneration) return result
+                // 분석하는 동안 쌓인 옛 장면을 버리고 지금 장면을 받는다.
+                drainImages(reader)
+                Thread.sleep(150L)
+                val image = reader.acquireLatestImage() ?: continue
+                val frame = try {
+                    imageToBitmap(image)
+                } finally {
+                    image.close()
+                } ?: continue
+                result = engine.rereadCp(frame, result)
+                if (!frame.isRecycled) frame.recycle()
+            }
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+        } catch (_: Throwable) {
+        }
+        return engine.completeCp(result)
     }
 
     private fun finishCaptureWithoutResult(generation: Int) {
@@ -1730,7 +1778,8 @@ class OverlayService : Service() {
     // ------------------------------------------------------------ result card
 
     /** [forceNew]면 이전 수정 기록과 합치지 않고 스캔한 값 그대로 새 개체로 저장한다. */
-    private fun showResult(analysis: IvAnalyzer.Analysis, forceNew: Boolean = false) {
+    private fun showResult(scanned: IvAnalyzer.Analysis, forceNew: Boolean = false) {
+        val analysis = withDetailSize(scanned)
         closePicker()
         closeShowcaseInput()
         closeCpInput()
@@ -1739,6 +1788,9 @@ class OverlayService : Service() {
         curForceNew = forceNew
         curIvVerified = analysis.barsConfident
         curFormUncertain = analysis.formUncertain
+        curNameEstimated = analysis.nameEstimated
+        curHeightEstimated = analysis.heightEstimated
+        curCpComputed = analysis.cpComputed
         curMaxHp = analysis.maxHp
         DiagnosticExporter.last = analysis.measurements?.let { m ->
             DiagnosticExporter.Snapshot(
@@ -1810,9 +1862,35 @@ class OverlayService : Service() {
             applySavedRecord(saved)
         } else if (merged) {
             curFormUncertain = saved.formUncertain
+            curNameEstimated = saved.nameEstimated
             updateCardUi()
         }
         updateSavedCompareUi()
+    }
+
+    /**
+     * 같은 포켓몬의 상세 화면(조사를 누르기 전)을 먼저 스캔했다면 그때 읽은 키·몸무게로 빈 곳을 채운다.
+     * CP와 최대 HP가 모두 같을 때만 같은 개체로 본다.
+     */
+    private fun withDetailSize(scan: IvAnalyzer.Analysis): IvAnalyzer.Analysis {
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (!scan.barsDetected) {
+            if (scan.cp != null && scan.maxHp != null && (scan.heightM != null || scan.weightKg != null)) {
+                lastDetail = scan
+                lastDetailAt = now
+            }
+            return scan
+        }
+        val detail = lastDetail ?: return scan
+        if (now - lastDetailAt > 5 * 60_000L || detail.cp != scan.cp || detail.maxHp != scan.maxHp) return scan
+        val detailHeight = detail.heightM?.takeIf { !detail.heightEstimated }
+        val useDetail = detailHeight != null && (scan.heightM == null || scan.heightEstimated)
+        return scan.copy(
+            heightM = if (useDetail) detailHeight else scan.heightM,
+            heightEstimated = if (useDetail) false else scan.heightEstimated,
+            weightKg = scan.weightKg ?: detail.weightKg,
+            sizeTag = scan.sizeTag ?: detail.sizeTag
+        )
     }
 
     /** 보관함에 저장된 값으로 카드를 되돌린다. */
@@ -1820,11 +1898,13 @@ class OverlayService : Service() {
         curManuallyEdited = saved.manuallyEdited
         curRestoredManualEdit = true
         curCp = saved.cp
+        curCpComputed = false
         curAtk = saved.atk
         curDef = saved.def
         curSta = saved.sta
         curIvVerified = saved.ivVerified ?: (saved.ivTotal != 0)
         curFormUncertain = saved.formUncertain
+        curNameEstimated = saved.nameEstimated
         saved.speciesId?.let { sid ->
             PokemonDatabase.all.firstOrNull { it.speciesId == sid }?.let { curMeta = it }
         }
@@ -1921,6 +2001,7 @@ class OverlayService : Service() {
             rememberSaved(saved)
             curMergedIntoExisting = merged
             curFormUncertain = saved.formUncertain
+            curNameEstimated = saved.nameEstimated
             updateCardUi()
             updateSavedCompareUi()
         } else if (!updateCurrentHistory(eval)) {
@@ -1991,7 +2072,7 @@ class OverlayService : Service() {
             isCostume = curIsCostume,
             isMegaEvolved = curIsMegaEvolved,
             manuallyEdited = curManuallyEdited
-        ).copy(ivVerified = curIvVerified, formUncertain = curFormUncertain)
+        ).copy(ivVerified = curIvVerified, formUncertain = curFormUncertain, nameEstimated = curNameEstimated && curMeta != null)
         return when {
             previous?.rawCp != null -> entry.copy(
                 rawSpeciesId = previous.rawSpeciesId,
@@ -2062,8 +2143,12 @@ class OverlayService : Service() {
 
         binding.tvSplitBadge.visibility = if (curUsedSplitMode) View.VISIBLE else View.GONE
 
-        binding.tvName.text = curMeta?.displayName ?: getString(R.string.card_name_unknown)
-        binding.tvCp.text = curCp?.let { "CP $it" } ?: getString(R.string.card_cp_unknown)
+        binding.tvName.text = curMeta?.displayName?.let {
+            if (curNameEstimated) getString(R.string.card_name_estimated, it) else it
+        } ?: getString(R.string.card_name_unknown)
+        binding.tvCp.text = curCp?.let {
+            if (curCpComputed) getString(R.string.card_cp_computed, it) else "CP $it"
+        } ?: getString(R.string.card_cp_unknown)
         binding.tvIv.text = "${eval.ivTotal}/45 · ${eval.ivPercentText}"
 
         // 미확정 값으로 계산한 '박사행' 같은 판정은 오해를 부르므로 보여 주지 않는다.
@@ -2194,6 +2279,14 @@ class OverlayService : Service() {
         } else if (isCpInconsistent()) {
             notes.add(getString(R.string.card_cp_mismatch))
         }
+        if (curCpComputed && curCp != null) {
+            notes.add(getString(R.string.card_cp_computed_note))
+        } else if (curCp == null && curScan?.cpOptions?.isNotEmpty() == true) {
+            notes.add(getString(R.string.card_cp_options_note))
+        }
+        if (curNameEstimated && curMeta != null) {
+            notes.add(getString(R.string.card_name_estimated_note))
+        }
         if (curFormUncertain) {
             notes.add(getString(R.string.card_form_uncertain))
         }
@@ -2289,6 +2382,17 @@ class OverlayService : Service() {
             }
         }
         val meta = curMeta
+        if (curNameEstimated && meta != null) {
+            row.addView(makeChip(getString(R.string.action_name_ok, meta.displayName), true) { onSpeciesPicked(meta) })
+            curScan?.nameAlternatives.orEmpty().filter { it.speciesId != meta.speciesId }.take(2).forEach { alt ->
+                row.addView(makeChip(alt.displayName, false) { onSpeciesPicked(alt) })
+            }
+        }
+        if (curCp == null || isCpInconsistent()) {
+            curScan?.cpOptions.orEmpty().filter { it != curCp }.forEach { cp ->
+                row.addView(makeChip("CP $cp", false) { applyCp(cp) })
+            }
+        }
         if (curFormUncertain && meta != null) {
             PokemonDatabase.shadowFormOf(meta)?.let { shadow ->
                 row.addView(makeChip(getString(R.string.action_form_shadow), false) { resolveForm(shadow, dynamax = false) })
@@ -2388,7 +2492,11 @@ class OverlayService : Service() {
             else -> getString(R.string.showcase_score_partial, b.label())
         }
         val detail = ArrayList<String>(4)
-        b.heightM?.let { detail.add("${formatDecimal(it)}m") }
+        b.heightM?.let { detail.add("${formatDecimal(it)}m" + if (curHeightEstimated) getString(R.string.showcase_estimated) else "") }
+        if (curScan?.barsDetected == true && !b.complete) {
+            return header + (if (detail.isEmpty()) "" else " (${detail.joinToString(" · ")})") +
+                "\n" + getString(R.string.showcase_hidden_hint)
+        }
         b.weightKg?.let { detail.add("${formatDecimal(it)}kg") }
         b.sizeTag?.let { detail.add(it) }
         return if (detail.isEmpty()) header else "$header (${detail.joinToString(" · ")}) · 탭 수정"
@@ -2475,6 +2583,8 @@ class OverlayService : Service() {
         private const val KEY_BANNER_Y = "banner_y"
         private const val KEY_SCAN_REGION = "scan_region"
         private const val AUTO_WATCH_INTERVAL_MS = 1200L
+        /** CP가 가려졌을 때 새 장면을 다시 읽어 보는 시간. */
+        private const val CP_RETRY_MS = 3000L
 
         private const val CHANNEL_ID = "pogo_iv_overlay_channel"
         private const val NOTIFICATION_ID = 1001
